@@ -1,0 +1,9 @@
+<resources>
+    <style name="MiniKeyTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#5267DF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F6F8FF</item>
+        <item name="android:navigationBarColor">#EEF1F8</item>
+    </style>
+</resources>

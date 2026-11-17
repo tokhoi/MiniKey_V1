@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title>MiniKey – Bản xem giao diện</title>
+<style>
+:root{--ink:#202943;--primary:#5267df;--soft:#e8edfa;--background:#f6f8fd;--key:#fff;--edge:#dae0ed}
+*{box-sizing:border-box} body{margin:0;background:#e8ecf6;color:var(--ink);font:14px system-ui,-apple-system,Segoe UI,sans-serif;display:flex;justify-content:center;align-items:center;min-height:100dvh;padding:14px}
+.phone{width:min(100%,430px);border:1px solid #d5dcec;box-shadow:0 22px 70px #4b58932c;background:var(--background);border-radius:28px;overflow:hidden}
+.header{padding:19px 19px 10px;display:flex;justify-content:space-between;align-items:center}.brand{font-size:21px;font-weight:800;color:var(--primary)}.tag{color:#69768b;font-size:11px;background:#ebeff9;border-radius:30px;padding:7px 10px}
+.composer{padding:7px 15px 15px}.composer label{display:block;color:#6a7592;font-size:12px;margin-bottom:8px}.composer textarea{resize:none;width:100%;border:1px solid #dce2ef;border-radius:15px;background:white;font:15px system-ui;min-height:84px;padding:13px 14px;outline:none;color:var(--ink)}.composer textarea:focus{border-color:#b1bef9}
+.ime{background:#edf1f8;border-top:1px solid var(--edge);padding:6px 4px 13px;min-height:329px}.toolbar{display:flex;gap:5px;height:39px;margin-bottom:5px}.tool{flex:1;border:0;border-radius:11px;color:#45516f;background:var(--soft);font:18px system-ui;cursor:pointer}.tool.active{color:white;background:var(--primary)}
+.suggest{height:37px;display:flex;gap:6px;align-items:stretch;margin-bottom:5px}.suggest button,.suggest span{flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;border:0;border-radius:10px;background:white;color:#515f7a;font:13px system-ui;padding:8px}.suggest .faint{background:transparent;white-space:normal;text-align:center;font-size:12px;color:#8a94a9}
+.keys{display:grid;gap:5px;margin-bottom:6px}.row{display:flex;gap:4px;justify-content:center}.key{height:47px;flex:1;min-width:0;border:0;border-radius:6px;background:var(--key);box-shadow:0 1px 2px #28344f25;color:#252d45;font:21px system-ui;cursor:pointer}.key:active{background:#d7def9;transform:translateY(1px)}.key.control{background:#dae1f2;font-weight:650}.key.space{flex:4.4;font-size:13px}.key.wide{flex:1.35}.key.enter{background:#5267df;color:white}
+.panel{height:246px;overflow:auto;padding:8px 5px}.emoji-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:5px}.emoji{border:0;background:white;border-radius:9px;min-height:48px;font-size:25px;cursor:pointer}.sticker-tabs{display:flex;gap:7px;margin-bottom:9px}.chip{border:0;background:#dfe5f5;border-radius:30px;padding:9px 11px;cursor:pointer;font-size:12px;color:var(--ink)}.chip.active{background:var(--primary);color:white}.sticker-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.sticker-cell{display:grid;place-items:center;background:#fff;border:1px solid var(--edge);border-radius:12px;padding:5px;height:92px;cursor:pointer;overflow:hidden}.sticker-cell img{max-width:100%;height:62px;object-fit:contain}.sticker-cell small{max-width:100%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}.empty{padding:30px 15px;text-align:center;color:#6b7492;font-size:13px}.ai-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:11px}.action{background:#fff;padding:13px 8px;border:1px solid #dce3f1;border-radius:11px;color:#303b5e;cursor:pointer}.callout{border-radius:12px;background:#fff;margin:7px 11px;padding:15px;color:#5a6882;line-height:1.5}.muted{color:#7f8ca4;font-size:12px;line-height:1.6;margin:0 16px 16px}.hidden{display:none!important}.badge{font-size:11px;color:#6573b6;margin-top:10px;text-align:center}
+</style>
+</head>
+<body>
+<div class="phone">
+ <div class="header"><div class="brand">⌨ MiniKey</div><div class="tag">Bản xem giao diện · v0.1</div></div>
+ <div class="composer"><label for="msg">Thử nhập một tin nhắn</label><textarea id="msg" placeholder="Xin chào! Hãy thử bàn phím bên dưới…"></textarea></div>
+ <div class="ime">
+  <div class="toolbar">
+   <button class="tool active" data-tab="letters" aria-label="Bàn phím">⌨</button>
+   <button class="tool" data-tab="emoji" aria-label="Emoji">☺</button>
+   <button class="tool" data-tab="sticker" aria-label="Sticker">▧</button>
+   <button class="tool" id="lang" aria-label="Đổi ngôn ngữ">VI</button>
+   <button class="tool" data-tab="ai" aria-label="AI">✦</button>
+  </div>
+  <div class="suggest" id="suggest"><span class="faint">Tiếng Việt · Emoji · Sticker · AI</span></div>
+  <div id="letters"></div>
+  <div id="emoji" class="panel hidden"><div class="emoji-grid" id="emoji-grid"></div></div>
+  <div id="sticker" class="panel hidden"><div class="sticker-tabs"><button class="chip active" id="all">Tất cả</button><button class="chip" id="favs">★ Yêu thích</button><label class="chip" for="picker">＋ Nhập ảnh</label><input id="picker" type="file" accept="image/png,image/webp" multiple hidden></div><div id="sticker-grid" class="sticker-grid"></div><div id="stickers-empty" class="empty">Chưa có sticker.<br>Nhấn “Nhập ảnh” để thử thư viện PNG/WebP.</div></div>
+  <div id="ai" class="panel hidden"><div class="callout">Dịch và viết lại đoạn bạn đang soạn. Chỉ gửi lên OpenAI API khi bạn chủ động yêu cầu trong ứng dụng APK.</div><div class="ai-actions"><button class="action">Dịch sang Anh</button><button class="action">Dịch sang Việt</button><button class="action">Viết gọn</button><button class="action">Lịch sự hơn</button></div><div class="muted">Đây là bản xem giao diện ngoại tuyến. Các nút AI không gọi API.</div></div>
+ </div>
+ <div class="badge">Mô phỏng giao diện · APK được build từ mã nguồn Android</div><div style="height:14px"></div>
+</div>
+<script>
+const area=document.getElementById('msg'), root=document.getElementById('letters'), suggest=document.getElementById('suggest');let vietnamese=true,upper=false, composing='',tab='letters',files=[],filter='all';
+const vowels={'a':'áàảãạ','ă':'ắằẳẵặ','â':'ấầẩẫậ','e':'éèẻẽẹ','ê':'ếềểễệ','i':'íìỉĩị','o':'óòỏõọ','ô':'ốồổỗộ','ơ':'ớờởỡợ','u':'úùủũụ','ư':'ứừửữự','y':'ýỳỷỹỵ'};
+function mutate(c){if(!vietnamese)return composing+c;let lower=c.toLowerCase(), old=composing, last=old.slice(-1), n=last.toLowerCase();const map={aa:'â',aw:'ă',ee:'ê',oo:'ô',ow:'ơ',uw:'ư',dd:'đ'};const m=map[n+lower];if(m)return old.slice(0,-1)+(last===last.toUpperCase()?m.toUpperCase():m);const tone={s:0,f:1,r:2,x:3,j:4}[lower];if(tone!==undefined){for(let i=old.length-1;i>=0;i--){let base=Object.keys(vowels).find(v=>v===old[i].toLowerCase()||vowels[v].includes(old[i].toLowerCase()));if(base)return old.slice(0,i)+vowels[base][tone]+old.slice(i+1)}}return old+c}
+function update(){if(composing){const value=area.value;const pos=area.selectionStart;const left=value.slice(0,pos).replace(/[^\s]*$/,'');area.value=left+composing+value.slice(pos);area.selectionStart=area.selectionEnd=left.length+composing.length;suggest.innerHTML='<span>'+composing+'</span>'}else suggest.innerHTML='<span class="faint">Tiếng Việt · Emoji · Sticker · AI</span>'}
+function insert(x){if(tab!=='letters' || x===' '||x==='.'||x===','){composing='';area.setRangeText(x,area.selectionStart,area.selectionEnd,'end');return}composing=mutate(x);area.value=area.value.replace(/[^\s]*$/,'')+composing;area.selectionStart=area.selectionEnd=area.value.length;update()}
+function keyRow(values){const row=document.createElement('div');row.className='row keys';values.forEach(([text,weight,action,css])=>{const b=document.createElement('button');b.className='key '+(css||'');b.textContent=text;b.style.flex=weight||1;b.onclick=action;row.append(b)});root.append(row)}
+function renderKeys(){root.innerHTML='';['qwertyuiop','asdfghjkl'].forEach(chars=>keyRow([...chars].map(c=>[upper?c.toUpperCase():c,1,()=>insert(upper?c.toUpperCase():c),''])));
+keyRow([['⇧',1.4,()=>{upper=!upper;renderKeys()},'control'],...[...'zxcvbnm'].map(c=>[upper?c.toUpperCase():c,1,()=>insert(upper?c.toUpperCase():c),'']),['⌫',1.4,()=>{area.value=area.value.slice(0,-1);composing=composing.slice(0,-1);update()},'control']]);
+keyRow([['123',1.2,()=>{},'control'],[',',.8,()=>insert(','),''],['🌐',.8,()=>{},'control'],[vietnamese?'Tiếng Việt':'English',4.4,()=>insert(' '),'space'],['.',.8,()=>insert('.'),''],['↵',1.2,()=>insert('\n'),'enter']]);}
+function select(t){tab=t;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===t));for(const id of ['letters','emoji','sticker','ai'])document.getElementById(id).classList.toggle('hidden',id!==t);suggest.classList.toggle('hidden',t!=='letters');if(t==='sticker')showStickers()}
+document.querySelectorAll('[data-tab]').forEach(x=>x.onclick=()=>select(x.dataset.tab));document.getElementById('lang').onclick=e=>{vietnamese=!vietnamese;e.target.textContent=vietnamese?'VI':'EN';composing='';renderKeys()};
+const emojis='😀 😃 😄 😆 😅 😂 🤣 🥹 😊 😉 😎 😍 🥰 😘 🥳 😔 😭 🥺 😡 🤯 🤔 🤭 🫠 ❤️ 💕 💖 💔 🔥 ✨ 🌸 🎉 💯 👍 👎 👌 ✌️ 👋 👏 🙏 🫶 ✅ ❌ 🐱 😺 🐻 😴 😮 😱 🌷 🌞 🌙 🍀 💙 🖤 ⭐ 😎 🍕 🍉 ☕'.split(' ');document.getElementById('emoji-grid').innerHTML=emojis.map(x=>`<button class="emoji">${x}</button>`).join('');document.querySelectorAll('.emoji').forEach(b=>b.onclick=()=>{area.setRangeText(b.textContent,area.selectionStart,area.selectionEnd,'end')});
+document.getElementById('picker').onchange=e=>{for(const file of e.target.files)if(['image/png','image/webp'].includes(file.type))files.push({name:file.name.replace(/\.(png|webp)$/i,''),url:URL.createObjectURL(file),favorite:false});showStickers()};
+document.getElementById('all').onclick=()=>{filter='all';showStickers()};document.getElementById('favs').onclick=()=>{filter='favs';showStickers()};
+function showStickers(){const holder=document.getElementById('sticker-grid');holder.innerHTML='';const found=files.filter(f=>filter==='all'||f.favorite);document.getElementById('stickers-empty').classList.toggle('hidden',found.length>0);for(const file of found){const item=document.createElement('button');item.className='sticker-cell';const image=document.createElement('img');image.src=file.url;const caption=document.createElement('small');caption.textContent=(file.favorite?'★ ':'')+file.name;item.append(image,caption);item.onclick=()=>{area.setRangeText(' ['+file.name+'] ',area.selectionStart,area.selectionEnd,'end')};item.oncontextmenu=e=>{e.preventDefault();file.favorite=!file.favorite;showStickers()};item.title='Nhấn giữ / chuột phải để yêu thích';holder.append(item)}}
+document.querySelectorAll('.action').forEach(b=>b.onclick=()=>alert('Bản xem giao diện: thao tác AI sẽ hoạt động trên APK khi bạn thêm API key.'));
+renderKeys();
+</script>
+</body>
+</html>
