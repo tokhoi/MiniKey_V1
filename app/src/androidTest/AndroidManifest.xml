@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name="com.minikey.ime.fixture.ExternalEditorActivity"
+            android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden"/>
+    </application>
+</manifest>

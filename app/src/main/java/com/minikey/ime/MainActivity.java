@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
     }
     private void gap(int h) {View v=new View(this);content.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
     private Button button(String label,boolean primary,View.OnClickListener listener) {
-        Button b=new Button(this);b.setText(label);b.setTextAllCaps(false);b.setTextSize(14);
+        Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(14);
         b.setTextColor(primary?Color.WHITE:INK);
         b.setBackground(rounded(primary?PRIMARY:Color.rgb(238,242,252),15));
         b.setPadding(dp(15),dp(10),dp(15),dp(10));b.setOnClickListener(listener);
@@ -113,8 +113,8 @@ public class MainActivity extends Activity {
         android.widget.Switch suggestion=new android.widget.Switch(this);suggestion.setText("Gợi ý từ / sticker ngoại tuyến");suggestion.setTextColor(INK);
         suggestion.setChecked(settings.getBoolean("suggestions",true));
         suggestion.setOnCheckedChangeListener((b,c)->settings.edit().putBoolean("suggestions",c).apply());content.addView(suggestion);gap(7);
-        TextView keyHeight=text("Chiều cao phím: "+settings.getInt("key_height",49)+" dp",13,false);content.addView(keyHeight);
-        SeekBar height=new SeekBar(this);height.setMax(18);height.setProgress(settings.getInt("key_height",49)-42);
+        TextView keyHeight=text("Chiều cao phím: "+settings.getInt("key_height",44)+" dp",13,false);content.addView(keyHeight);
+        SeekBar height=new SeekBar(this);height.setMax(18);height.setProgress(settings.getInt("key_height",44)-42);
         height.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar b,int value,boolean user) {
                 int d=42+value;keyHeight.setText("Chiều cao phím: "+d+" dp");if(user)settings.edit().putInt("key_height",d).apply();

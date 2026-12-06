@@ -1,0 +1,109 @@
+package com.minikey.ime
+
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Test
+import org.junit.Assert.*
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+
+@Suppress("DEPRECATION")
+class EditorSmokeTest {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private fun fieldTest(type: Int = InputType.TYPE_CLASS_TEXT, action: Int = EditorInfo.IME_ACTION_NONE,
+        body: (EditText, EditorAdapter) -> Unit) {
+        instrumentation.runOnMainSync {
+            val field = EditText(instrumentation.targetContext)
+            field.inputType = type; field.imeOptions = action
+            field.setText(""); field.setSelection(0)
+            val info = EditorInfo()
+            val connection = field.onCreateInputConnection(info)
+            info.initialSelStart = 0; info.initialSelEnd = 0
+            val editor = EditorAdapter { connection }
+            editor.start(info)
+            body(field, editor)
+        }
+    }
+    @Test fun testLiveTelexCommitAndBackspace() = fieldTest { field, editor ->
+        "tieengs".forEach { editor.letter(it, true) }
+        assertEquals("tiếng", field.text.toString())
+        editor.delete()
+        assertEquals("tiêng", field.text.toString())
+        editor.space(1000, true)
+        "vieetj".forEach { editor.letter(it, true) }
+        editor.finish()
+        assertEquals("tiêng việt", field.text.toString())
+    }
+    @Test fun testEnglishAndExplicitSeparator() = fieldTest { field, editor ->
+        "class".forEach { editor.letter(it, false) }
+        editor.space(1000, false)
+        editor.space(1100, false)
+        assertEquals("class  ", field.text.toString())
+    }
+    @Test fun testDoubleSpaceOnlyAfterLetters() = fieldTest { field, editor ->
+        editor.space(1000, true); editor.space(1100, true)
+        assertEquals("  ", field.text.toString())
+        editor.letter('a', true); editor.space(2000, true); editor.space(2100, true)
+        assertEquals("  a. ", field.text.toString())
+    }
+    @Test fun testPasswordAndEmailAreDirect() {
+        for (variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_URI)) {
+            fieldTest(InputType.TYPE_CLASS_TEXT or variation) { field, editor ->
+                assertTrue(editor.policy.direct)
+                "aas".forEach { editor.letter(it, true) }
+                editor.space(1000, true); editor.space(1100, true)
+                assertEquals("aas  ", field.text.toString())
+            }
+        }
+    }
+    @Test fun testDeleteGraphemes() = fieldTest { field, editor ->
+        for (emoji in listOf("👨‍👩‍👧‍👦", "👍🏽", "🇻🇳", "❤️", "a\u0301")) {
+            field.setText("x" + emoji); field.setSelection(field.length())
+            editor.delete()
+            assertEquals(emoji, "x", field.text.toString())
+        }
+    }
+    @Test fun testSelectionChangePreservesOutsideText() = fieldTest { field, editor ->
+        "chaof".forEach { editor.letter(it, true) }
+        field.setSelection(0)
+        editor.selection(0, 0, -1, -1)
+        editor.letter('x', true); editor.finish()
+        assertEquals("xchào", field.text.toString())
+        field.setSelection(1, 5)
+        editor.selection(1, 5, -1, -1)
+        editor.literal("hello")
+        assertEquals("xhello", field.text.toString())
+    }
+    @Test fun testEditorActionsAndNoLearning() {
+        instrumentation.runOnMainSync {
+            val field = EditText(instrumentation.targetContext)
+            var received = -1
+            field.setOnEditorActionListener { _, id, _ -> received = id; true }
+            for (action in listOf(EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_SEND,
+                EditorInfo.IME_ACTION_DONE, EditorInfo.IME_ACTION_NEXT)) {
+                val info = EditorInfo()
+                val connection = field.onCreateInputConnection(info)
+                info.inputType = InputType.TYPE_CLASS_TEXT; info.imeOptions = action
+                val editor = EditorAdapter { connection }; editor.start(info); editor.enter()
+                assertEquals(action, received)
+            }
+            val privateInfo = EditorInfo().apply {
+                inputType = InputType.TYPE_CLASS_TEXT
+                imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
+            assertTrue(EditorPolicy.from(privateInfo).sensitive)
+            assertTrue(EditorPolicy.from(null).sensitive)
+        }
+    }
+    @Test fun testNumericAndPhoneLayouts() {
+        val numeric = EditorPolicy.from(EditorInfo().apply { inputType = InputType.TYPE_CLASS_NUMBER })
+        assertTrue(numeric.numeric)
+        val keys = KeyboardLayout.rows(KeyboardMode.NUMPAD, numeric, ShiftState.LOWER, true).flatMap { it.keys }
+        assertTrue(keys.any { it.value == "0" })
+        assertFalse(keys.any { it.value == "EMOJI" })
+        val normal = EditorPolicy.from(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT })
+        assertEquals(4, KeyboardLayout.rows(KeyboardMode.ABC, normal, ShiftState.LOWER, true).size)
+    }
+}

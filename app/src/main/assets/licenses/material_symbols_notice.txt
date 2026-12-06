@@ -1,0 +1,11 @@
+Material Symbols Outlined — mood
+Source: Google Fonts / Google Material Symbols
+https://developers.google.com/fonts/docs/material_symbols
+https://github.com/google/material-design-icons
+License: Apache License 2.0 (see material_symbols_license.txt)
+
+This APK bundles a font subset served by Google Fonts containing only mood.
+Axes: optical size 24, weight 400, fill 0, grade 0.
+Google Fonts font version in source response: v389.
+The font is loaded locally from res/font/material_symbols_mood.ttf.
+No downloadable font provider or network permission is required at runtime.

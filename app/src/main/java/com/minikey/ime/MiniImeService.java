@@ -38,8 +38,8 @@ import java.util.concurrent.Executors;
 
 /** Lightweight IME: no telemetry, no background networking, minimal permissions. */
 public final class MiniImeService extends InputMethodService {
-    private static final int BG=Color.rgb(237,241,248), INK=Color.rgb(31,38,58);
-    private static final int LAVENDER=Color.rgb(226,232,247), PRIMARY=Color.rgb(82,103,223);
+    private static final int BG=Color.BLACK, INK=Color.rgb(245,245,247);
+    private static final int LAVENDER=Color.rgb(36,37,39), PRIMARY=Color.rgb(76,111,255);
     private static final int LETTERS=0, EMOJI=1, STICKERS=2, AI=3;
     private static final String[] DICTIONARY={
         "anh","bạn","bây giờ","bình thường","buổi","chào","chào bạn","chắc","chỉ","chính",
@@ -77,10 +77,10 @@ public final class MiniImeService extends InputMethodService {
     }
     @Override public View onCreateInputView() {
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
-        root.setPadding(dp(3),dp(3),dp(3),dp(5));
+        root.setPadding(dp(4),dp(2),dp(4),dp(4));
         toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(42)));
         suggestionRow=new LinearLayout(this);suggestionRow.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(suggestionRow,new LinearLayout.LayoutParams(-1,dp(38)));
+        root.addView(suggestionRow,new LinearLayout.LayoutParams(-1,dp(34)));
         panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);root.addView(panel);
         render();return root;
     }
@@ -108,31 +108,32 @@ public final class MiniImeService extends InputMethodService {
     }
     private TextView label(String s,int size,boolean bold) {
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(INK);t.setGravity(Gravity.CENTER);
-        if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);t.setSingleLine(true);
+        t.setTypeface(Typeface.create(bold?"sans-serif-medium":"sans-serif-light",Typeface.NORMAL));
+        t.setSingleLine(true);
         return t;
     }
     private void tap(View v) {if(prefs.getBoolean("haptic",false))v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);}
-    private TextView tool(String text,int width,Runnable action) {
-        TextView b=label(text,18,false);b.setContentDescription(text);b.setBackground(bg(LAVENDER,13));
-        LinearLayout.LayoutParams lp=width==0?new LinearLayout.LayoutParams(0,dp(36),1):new LinearLayout.LayoutParams(dp(width),dp(36));
-        lp.leftMargin=dp(3);lp.rightMargin=dp(3);toolbar.addView(b,lp);
-        b.setOnClickListener(v->{tap(v);action.run();});return b;
+    private TextView tool(String text,String description,Runnable action) {
+        int size=("VI".equals(text)||"EN".equals(text)||"ABC".equals(text))?14:22;
+        TextView button=label(text,size,false);
+        button.setContentDescription(description);button.setBackgroundColor(Color.TRANSPARENT);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(40),1);
+        toolbar.addView(button,lp);
+        button.setOnClickListener(v->{tap(v);action.run();});return button;
     }
     private void render() {
         if(root==null)return;
         toolbar.removeAllViews();panel.removeAllViews();suggestionRow.removeAllViews();
-        tool(mode==LETTERS?"⌨":"ABC",0,()->{mode=LETTERS;render();});
-        if(!password) {
-            tool("☺",0,()->{finish();mode=EMOJI;render();});
-            tool("▧",0,()->{finish();mode=STICKERS;render();});
-        }
-        tool(telex?"VI":"EN",0,()->{
+        tool(telex?"VI":"EN","Đổi ngôn ngữ",()->{
             finish();telex=!telex;prefs.edit().putBoolean("vietnamese",telex).apply();mode=LETTERS;render();
         });
-        if(!password)tool("✦",0,()->openAi());
-        tool("⚙",0,()->{
+        if(!password)tool("▧","Sticker",()->{finish();mode=STICKERS;render();});
+        tool("⚙︎","Cài đặt",()->{
             finish();Intent i=new Intent(this,MainActivity.class);i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);
         });
+        if(!password)tool("✦","Trợ lý AI",this::openAi);
+        tool(mode==LETTERS?"⌨︎":"ABC","Bàn phím chữ",()->{finish();mode=LETTERS;render();});
+        if(!password)tool("☺︎","Emoji",()->{finish();mode=EMOJI;render();});
         if(mode==LETTERS) renderKeys();
         if(mode==EMOJI) renderEmojis();
         if(mode==STICKERS) renderStickers();
@@ -140,10 +141,11 @@ public final class MiniImeService extends InputMethodService {
         updateSuggestions();
     }
     private TextView addKey(LinearLayout line,String shown,float weight,boolean special,Runnable action) {
-        TextView key=label(shown,shown.length()>5?13:21,special);
-        key.setBackground(bg(special?LAVENDER:Color.WHITE,7));
-        key.setElevation(dp(1));key.setContentDescription(shown);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(prefs.getInt("key_height",49)),weight);
+        TextView key=label(shown,shown.length()>5?14:25,false);
+        boolean flatControl=Arrays.asList("⇧","⬆","⌫","123","?123","◎",",",".","↵").contains(shown);
+        key.setBackground(flatControl?null:bg(LAVENDER,4));
+        key.setElevation(0);key.setContentDescription(shown);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(prefs.getInt("key_height",44)),weight);
         p.setMargins(dp(2),dp(2),dp(2),dp(2));line.addView(key,p);
         key.setOnClickListener(v->{tap(v);action.run();});return key;
     }
@@ -154,7 +156,7 @@ public final class MiniImeService extends InputMethodService {
     private void renderKeys() {
         panel.removeAllViews();
         if(numberMode) {
-            String[] rows={"1234567890","@#$%&-+()","*/:;!?'\""};
+            String[] rows={"1234567890","@#$%&-+()","*/:;!'\""};
             for(String r:rows) {
                 LinearLayout line=addRow();
                 for(char c:r.toCharArray()) {
@@ -164,12 +166,13 @@ public final class MiniImeService extends InputMethodService {
             }
         } else {
             String[] rows={"qwertyuiop","asdfghjkl"};
-            for(String r:rows) {
+            for(int rowIndex=0;rowIndex<rows.length;rowIndex++) {
                 LinearLayout line=addRow();
-                for(char c:r.toCharArray()) addLetter(line,c);
+                if(rowIndex==1)line.setPadding(dp(15),0,dp(15),0);
+                for(char c:rows[rowIndex].toCharArray()) addLetter(line,c);
             }
             LinearLayout r3=addRow();
-            addKey(r3,shift?"⇧":"⇧",1.3f,true,()->{shift=!shift;renderKeys();});
+            addKey(r3,shift?"⬆":"⇧",1.3f,true,()->{shift=!shift;renderKeys();});
             for(char c:"zxcvbnm".toCharArray())addLetter(r3,c);
             TextView del=addKey(r3,"⌫",1.3f,true,this::backspace);
             del.setOnLongClickListener(v->{
@@ -178,13 +181,12 @@ public final class MiniImeService extends InputMethodService {
             });
         }
         LinearLayout last=addRow();
-        addKey(last,numberMode?"ABC":"123",1.15f,true,()->{finish();numberMode=!numberMode;renderKeys();});
-        addKey(last,",",.8f,false,()->literal(","));
-        addKey(last,"🌐",.9f,true,()->{
-            InputMethodManagerSafe.showPicker(this);
-        });
-        TextView space=addKey(last,telex?"Tiếng Việt":"English",4.5f,false,()->literal(" "));
-        space.setTextSize(14);
+        addKey(last,numberMode?"ABC":"?123",1.2f,true,()->{finish();numberMode=!numberMode;renderKeys();});
+        addKey(last,",",.7f,false,()->literal(","));
+        addKey(last,"◎",.65f,true,()->InputMethodManagerSafe.showPicker(this));
+        TextView space=addKey(last,"MiniKey",4.5f,false,()->literal(" "));
+        space.setContentDescription(telex?"Khoảng trắng, Tiếng Việt":"Khoảng trắng, English");
+        space.setTextSize(16);
         space.setOnTouchListener(new View.OnTouchListener() {
             private float start;
             @Override public boolean onTouch(View v,MotionEvent e) {
@@ -208,12 +210,13 @@ public final class MiniImeService extends InputMethodService {
                 return true;
             }
         });
-        addKey(last,".",.8f,false,()->literal("."));
-        addKey(last,"↵",1.2f,true,this::enter);
+        addKey(last,".",.7f,false,()->literal("."));
+        addKey(last,"↵",1.15f,true,this::enter);
     }
     private void addLetter(LinearLayout line,char c) {
-        char shown=shift?Character.toUpperCase(c):c;
-        addKey(line,String.valueOf(shown),1,false,()->typeLetter(shown));
+        char shown=Character.toUpperCase(c);
+        char typed=shift?shown:Character.toLowerCase(c);
+        addKey(line,String.valueOf(shown),1,false,()->typeLetter(typed));
     }
     private void typeLetter(char c) {
         InputConnection ic=getCurrentInputConnection();if(ic==null)return;
@@ -255,20 +258,19 @@ public final class MiniImeService extends InputMethodService {
         if(mode!=LETTERS || password || numberField || !prefs.getBoolean("suggestions",true)) {
             suggestionRow.setVisibility(View.GONE);return;
         }
-        suggestionRow.setVisibility(View.VISIBLE);
         String search=TelexEngine.simplify(composing).trim();
         if(search.isEmpty()) {
-            TextView hint=label("Telex · Emoji · Sticker · AI",12,false);
-            hint.setTextColor(Color.rgb(105,117,141));suggestionRow.addView(hint,new LinearLayout.LayoutParams(-1,dp(32)));
+            suggestionRow.setVisibility(View.GONE);
             return;
         }
+        suggestionRow.setVisibility(View.VISIBLE);
         List<String> options=new ArrayList<>();
         for(String word:DICTIONARY) {
             if(!TelexEngine.simplify(word).startsWith(search) || word.equalsIgnoreCase(composing))continue;
             options.add(word);if(options.size()==2)break;
         }
         for(String word:options) {
-            TextView item=label(word,14,false);item.setBackground(bg(Color.WHITE,11));
+            TextView item=label(word,14,false);item.setBackground(bg(LAVENDER,4));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(32),1);
             lp.setMargins(dp(3),0,dp(3),0);suggestionRow.addView(item,lp);
             item.setOnClickListener(v->{
@@ -281,7 +283,7 @@ public final class MiniImeService extends InputMethodService {
         if(!matched.isEmpty()) {
             StickerRepository.Sticker sticker=matched.get(0);
             TextView image=label("▧ "+sticker.name,13,false);
-            image.setBackground(bg(LAVENDER,11));
+            image.setBackground(bg(LAVENDER,4));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(32),1);
             lp.setMargins(dp(3),0,dp(3),0);suggestionRow.addView(image,lp);
             image.setOnClickListener(v->sendSticker(sticker));
@@ -323,7 +325,7 @@ public final class MiniImeService extends InputMethodService {
         int tileWidth=(getResources().getDisplayMetrics().widthPixels-dp(32))/4;
         for(StickerRepository.Sticker s:found) {
             LinearLayout tile=new LinearLayout(this);tile.setOrientation(LinearLayout.VERTICAL);
-            tile.setGravity(Gravity.CENTER);tile.setBackground(bg(Color.WHITE,11));
+            tile.setGravity(Gravity.CENTER);tile.setBackground(bg(LAVENDER,4));
             GridLayout.LayoutParams lp=new GridLayout.LayoutParams();
             lp.width=tileWidth-dp(4);lp.height=dp(88);lp.setMargins(dp(2),dp(2),dp(2),dp(2));grid.addView(tile,lp);
             ImageView image=new ImageView(this);image.setImageBitmap(StickerRepository.thumbnail(s.file,112));
@@ -388,7 +390,7 @@ public final class MiniImeService extends InputMethodService {
     private TextView aiBox(String content,int size) {
         TextView t=label(content,size,false);t.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         t.setSingleLine(false);t.setMaxLines(5);t.setPadding(dp(12),dp(9),dp(12),dp(9));
-        t.setBackground(bg(Color.WHITE,12));return t;
+        t.setBackground(bg(LAVENDER,8));return t;
     }
     private void renderAi() {
         panel.removeAllViews();

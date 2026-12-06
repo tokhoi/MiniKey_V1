@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,13 +15,35 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
         with:
-          gradle-version: '8.9'
-      - run: gradle :app:assembleDebug --no-daemon
+          packages: 'platform-tools'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: chmod +x gradlew
+      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: MiniKey-debug-apk
+          name: MiniKey-offline-debug
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MiniKey-offline-debug
+          path: apk
+      - name: Publish debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          mv apk/app-debug.apk apk/MiniKey-debug.apk
+          sha256sum apk/MiniKey-debug.apk > apk/SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" apk/MiniKey-debug.apk apk/SHA256SUMS.txt --title "MiniKey $RELEASE_TAG" --notes "Offline Android IME. Debug APK built by GitHub Actions; its debug signing certificate differs from local developer builds. See README and TEST_REPORT for installation and test scope."
