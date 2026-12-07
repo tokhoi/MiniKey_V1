@@ -4,11 +4,19 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: minikey-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,17 +26,42 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
-      - run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x gradlew
-      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+      - name: Restore optional stable CI debug signing key
+        env:
+          CI_DEBUG_KEY: ${{ secrets.MINIKEY_DEBUG_KEYSTORE_B64 }}
+        shell: bash
+        run: |
+          if [ -n "$CI_DEBUG_KEY" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$CI_DEBUG_KEY" | base64 --decode > "$HOME/.android/debug.keystore"
+          fi
+      - name: Test and build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+      - name: Prepare download
+        shell: bash
+        run: |
+          mkdir -p apk
+          cp app/build/outputs/apk/debug/app-debug.apk apk/MiniKey-debug.apk
+          (cd apk && sha256sum MiniKey-debug.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: MiniKey-offline-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: apk/*
           if-no-files-found: error
+      - name: Build result
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          printf '### MiniKey APK\n\nAPK and SHA-256 are available in the **MiniKey-offline-debug** artifact.\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'Pushes to main also update [the dev download](https://github.com/%s/releases/tag/dev) after publishing succeeds.\n' "$REPO" >> "$GITHUB_STEP_SUMMARY"
+
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -38,12 +71,36 @@ jobs:
         with:
           name: MiniKey-offline-debug
           path: apk
-      - name: Publish debug APK
+      - name: Publish APK and show download links
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          COMMIT: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
         run: |
-          mv apk/app-debug.apk apk/MiniKey-debug.apk
-          sha256sum apk/MiniKey-debug.apk > apk/SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" apk/MiniKey-debug.apk apk/SHA256SUMS.txt --title "MiniKey $RELEASE_TAG" --notes "Offline Android IME. Debug APK built by GitHub Actions; its debug signing certificate differs from local developer builds. See README and TEST_REPORT for installation and test scope."
+          set -euo pipefail
+          if [ "$REF_TYPE" = tag ]; then
+            TAG="$REF_NAME"
+            TITLE="MiniKey $TAG"
+            FLAGS=(--latest)
+          else
+            TAG=dev
+            TITLE="MiniKey — latest main build"
+            FLAGS=(--prerelease --latest=false)
+          fi
+          DOWNLOAD="https://github.com/$GH_REPO/releases/download/$TAG/MiniKey-debug.apk"
+          CHECKSUM="https://github.com/$GH_REPO/releases/download/$TAG/SHA256SUMS.txt"
+          printf '## Download MiniKey\n\n[Download APK](%s) · [SHA-256](%s)\n\nCommit: %s\n\n[Build and unit tests](%s)\n\nDebug APK for testing. CI debug signing may differ from a local installation; see README for signing continuity. Device tests are not run by this workflow.\n' "$DOWNLOAD" "$CHECKSUM" "$COMMIT" "$RUN_URL" > release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$TAG" = dev ]; then
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev" -f sha="$COMMIT" -F force=true >/dev/null
+            fi
+            gh release upload "$TAG" apk/MiniKey-debug.apk apk/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md "${FLAGS[@]}"
+          else
+            gh release create "$TAG" apk/MiniKey-debug.apk apk/SHA256SUMS.txt --target "$COMMIT" --title "$TITLE" --notes-file release-notes.md "${FLAGS[@]}"
+          fi
+          printf '### Download APK\n\n[**MiniKey-debug.apk**](%s) · [SHA-256](%s)\n\nCommit: `%s`\n' "$DOWNLOAD" "$CHECKSUM" "$COMMIT" >> "$GITHUB_STEP_SUMMARY"

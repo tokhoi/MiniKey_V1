@@ -1,0 +1,14 @@
+MiniKey bundles Noto Color Emoji (Google), 2D CBDT/CBLC font, under SIL OFL 1.1.
+Source: https://github.com/googlefonts/noto-emoji
+Commit: 99701e07d3d1fe1bdbcdb14964547f0fd592966f
+Font: 2D/fonts/NotoColorEmoji.ttf
+License: noto_emoji_ofl.txt
+
+Emoji catalog: 3,944 fully-qualified Emoji 17.0 entries, grouped with English CLDR names.
+Derived from https://unicode.org/Public/17.0.0/emoji/emoji-test.txt
+Copyright 2025 Unicode, Inc. Terms: unicode_license.txt.
+Original character sequences and names are preserved. Not-qualified/minimally-qualified
+duplicates and standalone components are excluded. No Apple artwork or fonts are included.
+
+Rendering in the keyboard uses the bundled Google font. Committed Unicode text is
+rendered by the receiving app/platform, which may show different emoji artwork.

@@ -1,0 +1,8 @@
+Google Material Symbols Outlined UI subset.
+Source: https://fonts.google.com/icons
+Font: Google Fonts Material Symbols Outlined v389, optical size 24, weight 400, FILL 0, GRAD 0.
+Bundled offline in res/font/material_symbols_ui.ttf.
+License: Apache License 2.0 (material_symbols_license.txt).
+Includes content_copy for Clipboard and the shared keyboard/quick-action icons.
+Codepoints checked against google/material-design-icons variablefont MaterialSymbolsOutlined codepoints.
+No Apple or Laban Key icons, fonts, artwork or source code are bundled.

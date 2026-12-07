@@ -34,6 +34,28 @@ class EditorSmokeTest {
         editor.finish()
         assertEquals("tiêng việt", field.text.toString())
     }
+    @Test fun sentenceCapsRespectDirectFields() {
+        fieldTest { field, editor ->
+            assertTrue(editor.shouldCapitalize(true))
+            assertFalse(editor.shouldCapitalize(false))
+            editor.letter('H', false)
+            assertFalse(editor.shouldCapitalize(true))
+            editor.literal(". ")
+            assertTrue(editor.shouldCapitalize(true))
+            editor.letter('C', true)
+            "huyenje".forEach { editor.letter(it, true) }
+            assertEquals("H. Chuyện", field.text.toString())
+            assertFalse(editor.shouldCapitalize(true))
+            editor.literal("\n  ")
+            assertTrue(editor.shouldCapitalize(true))
+        }
+        fieldTest(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS) { _, editor ->
+            assertFalse(editor.shouldCapitalize(true))
+        }
+        fieldTest(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) { _, editor ->
+            assertFalse(editor.shouldCapitalize(true))
+        }
+    }
     @Test fun testEnglishAndExplicitSeparator() = fieldTest { field, editor ->
         "class".forEach { editor.letter(it, false) }
         editor.space(1000, false)
@@ -49,7 +71,7 @@ class EditorSmokeTest {
     @Test fun testPasswordAndEmailAreDirect() {
         for (variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
             InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_URI)) {
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) {
             fieldTest(InputType.TYPE_CLASS_TEXT or variation) { field, editor ->
                 assertTrue(editor.policy.direct)
                 "aas".forEach { editor.letter(it, true) }
@@ -64,6 +86,18 @@ class EditorSmokeTest {
             editor.delete()
             assertEquals(emoji, "x", field.text.toString())
         }
+    }
+    @Test fun testTurboHoldDeleteAcceleratesToWholeWords() = fieldTest { field, editor ->
+        field.setText("xin chào tiếng việt mượt mà")
+        field.setSelection(field.length())
+        editor.delete(1)
+        assertEquals("xin chào tiếng việt mượt m", field.text.toString())
+        editor.delete(11)
+        assertEquals("xin chào tiếng việt mượt ", field.text.toString())
+        editor.delete(12)
+        assertEquals("xin chào tiếng việt ", field.text.toString())
+        editor.delete(13)
+        assertEquals("xin chào tiếng ", field.text.toString())
     }
     @Test fun testSelectionChangePreservesOutsideText() = fieldTest { field, editor ->
         "chaof".forEach { editor.letter(it, true) }

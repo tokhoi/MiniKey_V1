@@ -4,5 +4,6 @@ local.properties
 **/build/
 *.iml
 *.jks
+*.keystore
 .tools/
 .kotlin/

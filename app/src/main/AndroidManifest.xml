@@ -10,6 +10,9 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".AppearanceActivity" android:exported="false"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing"
+            android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity android:name=".ImeTestActivity" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden"/>
         <service android:name=".AndroidImeService" android:label="MiniKey" android:exported="true"

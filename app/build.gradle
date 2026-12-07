@@ -9,8 +9,8 @@ android {
         applicationId 'com.minikey.ime'
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName '0.2.1-offline'
+        versionCode 10
+        versionName '0.2.8-live-glass'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     // Preserve the original prototype for reference, without shipping its network/sticker code.
