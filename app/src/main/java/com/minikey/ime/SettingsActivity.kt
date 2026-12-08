@@ -81,6 +81,7 @@ class SettingsActivity : Activity() {
         toggle("Giao diện tối", "dark", true) { render() }
         section("Cách gõ", "keyboard")
         toggle("Tiếng Việt Telex • tắt để dùng English", "telex", true)
+        toggle("Hiển thị hàng phím số (1–0)", "number_row", false)
         toggle("Tự viết hoa đầu câu", "auto_capitalize", true)
         toggle("Backspace sau Space: nối lại từ trong 3 giây", "late_accents", true)
         label("Space luôn chốt từ. Muốn sửa, xóa Space bằng Backspace rồi gõ thêm phím dấu. Không bù dấu qua khoảng trắng.")

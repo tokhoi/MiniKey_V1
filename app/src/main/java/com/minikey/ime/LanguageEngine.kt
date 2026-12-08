@@ -21,8 +21,8 @@ class LanguageEngine {
             "l", "m", "n", "ng", "ngh", "nh", "p", "ph", "qu", "r", "s",
             "t", "th", "tr", "v", "x"
         )
-        private val validCodas = setOf("", "c", "ch", "m", "n", "ng", "nh", "p", "t")
-        private val openACodas = setOf("", "c", "m", "n", "ng", "p", "t")
+        private val validCodas = setOf("", "c", "ch", "k", "m", "n", "ng", "nh", "p", "t")
+        private val openACodas = setOf("", "c", "k", "m", "n", "ng", "p", "t")
         private val openOCodas = setOf("", "c", "m", "n", "ng", "p", "t")
         private val openHornOCodas = setOf("", "c", "m", "n", "p", "t")
 
@@ -49,9 +49,6 @@ class LanguageEngine {
         private fun formed(c: Char, g: Int = group(c), t: Int = tone(c)): Char =
             vowels[g][t].let { if (c.isUpperCase()) it.uppercaseChar() else it }
         private fun clearTone(s: String) = s.map { if (group(it) >= 0) formed(it, t = 0) else it }.joinToString("")
-        private fun hasVietnameseMark(s: String): Boolean = s.any { ch ->
-            ch.lowercaseChar() == 'đ' || group(ch).let { g -> g in listOf(1, 2, 4, 7, 8, 10) || tone(ch) > 0 }
-        }
 
         private fun parseSyllable(s: String): Syllable {
             if (s.isEmpty()) return Syllable("", 0, 0, 0, "", true)
@@ -110,13 +107,8 @@ class LanguageEngine {
             var out = ""
             var shortcutAt = -2
             var pairedUAt = -1
-            var restored = false
 
             for ((position, typed) in raw.withIndex()) {
-                if (restored) {
-                    out += typed
-                    continue
-                }
                 val key = typed.lowercaseChar()
 
                 // A second w escapes a w->ư shortcut, preserving the first key's case.
@@ -341,30 +333,8 @@ class LanguageEngine {
                 }
 
                 // Append literal character and relocate existing tone if needed.
+                // Never auto-unroll/explode accented characters (e.g. đ -> dd, ă -> aw) on following keys.
                 out = relocate(out + typed)
-
-                // Auto-restore raw letters when a transformed syllable breaks Vietnamese consonant/vowel structure
-                // (e.g. "banana", "canada", "google", "window", "server", "what", "safari").
-                if (hasVietnameseMark(out)) {
-                    val after = parseSyllable(out)
-                    val invalidAfter = !after.valid ||
-                        (after.vEnd > after.vStart && run {
-                            val bc = (after.vStart until after.vEnd).map { baseVowel(group(out[it])) }.joinToString("")
-                            val invalidCodaPair = after.coda.isNotEmpty() &&
-                                bc in listOf("ai", "ao", "au", "ay", "eo", "eu", "ia", "iu", "oi", "ui", "uu", "oai", "oay", "uoi", "uou", "ieu", "yeu", "oeo")
-                            val invalidRepeat = (after.vStart + 1 until after.vEnd).any { idx ->
-                                val b = baseVowel(group(out[idx]))
-                                b == baseVowel(group(out[idx - 1])) &&
-                                    !(b == 'u' && after.vEnd - after.vStart == 2 && after.coda.isEmpty()) &&
-                                    (after.coda.isNotEmpty() || (idx + 1 < after.vEnd && baseVowel(group(out[idx + 1])) != b))
-                            }
-                            invalidCodaPair || invalidRepeat
-                        })
-                    if (invalidAfter) {
-                        out = raw.substring(0, position + 1)
-                        restored = true
-                    }
-                }
             }
             return Normalizer.normalize(out, Normalizer.Form.NFC)
         }

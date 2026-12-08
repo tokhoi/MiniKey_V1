@@ -14,7 +14,7 @@ class LanguageEngineTest {
             "tieengs" to "tiếng", "vieetj" to "việt", "chaof" to "chào",
             "quas" to "quá", "gias" to "giá", "hoaf" to "hoà", "thuyr" to "thuỷ",
             "muoons" to "muốn", "dduowngf" to "đường",
-            "banana" to "banana", "TOOIS" to "TỐI")
+            "TOOIS" to "TỐI")
         cases.forEach { (raw, expected) ->
             val actual = LanguageEngine.render(raw)
             assertEquals(raw, expected, actual)
@@ -58,9 +58,13 @@ class LanguageEngineTest {
         engine.clear()
         assertEquals("", engine.text)
     }
-    @Test fun modifiersDoNotRewriteEarlierSyllablesWithoutDelimiter() {
-        assertEquals("banana", LanguageEngine.render("banana"))
+    @Test fun explicitDoubleModifierEscapesStillWork() {
         assertEquals("aa", LanguageEngine.render("aaa"))
+        assertEquals("dd", LanguageEngine.render("ddd"))
+        assertEquals("aw", LanguageEngine.render("aww"))
+        assertEquals("ow", LanguageEngine.render("oww"))
+        assertEquals("uw", LanguageEngine.render("uww"))
+        assertEquals("as", LanguageEngine.render("ass"))
     }
     @Test fun pcFlexibleTelexFreeOrderAndDiphthongs() {
         val cases = mapOf(
@@ -98,13 +102,16 @@ class LanguageEngineTest {
             assertTrue(Normalizer.isNormalized(actual, Normalizer.Form.NFC))
         }
     }
-    @Test fun englishWordsAutoRestoreCleanly() {
-        val words = listOf(
-            "ddc", "DDC", "banana", "canada", "google", "window", "server", "what", "with", "word",
-            "new", "view", "review", "facebook", "iphone", "android", "download", "safari", "kotlin"
+    @Test fun accentedLettersNeverExplodeOnFollowingOrInvalidKeys() {
+        val cases = mapOf(
+            "ddc" to "đc", "DDC" to "ĐC", "ddg" to "đg", "ddt" to "đt", "ddk" to "đk", "ddh" to "đh", "ddm" to "đm",
+            "awb" to "ăb", "awk" to "ăk", "awd" to "ăd", "awl" to "ăl", "awg" to "ăg",
+            "aab" to "âb", "aak" to "âk", "eeb" to "êb", "ook" to "ôk", "owk" to "ơk", "uwk" to "ưk",
+            "ddusg" to "đúg", "bansk" to "bánk", "hoog" to "hôg", "nhuwg" to "nhưg",
+            "ddawks" to "đắk", "ddawsk" to "đắk", "lawks" to "lắk"
         )
-        words.forEach { w ->
-            assertEquals(w, w, LanguageEngine.render(w))
+        cases.forEach { (raw, expected) ->
+            assertEquals(raw, expected, LanguageEngine.render(raw))
         }
     }
     @Test fun lateModifierSupportsFullPcCorrections() {

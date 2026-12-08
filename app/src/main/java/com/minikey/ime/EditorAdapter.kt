@@ -4,23 +4,26 @@ import android.icu.text.BreakIterator
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import java.util.Locale
 
 data class EditorPolicy(val numeric: Boolean, val phone: Boolean, val direct: Boolean,
     val sensitive: Boolean, val email: Boolean, val url: Boolean, val decimal: Boolean,
-    val signed: Boolean, val multiline: Boolean, val action: Int) {
+    val signed: Boolean, val multiline: Boolean, val action: Int, val password: Boolean = false) {
     companion object {
         fun from(info: EditorInfo?, zaloNewline: Boolean = true): EditorPolicy {
             val type = info?.inputType ?: 0
             val cls = type and InputType.TYPE_MASK_CLASS
             val variation = type and InputType.TYPE_MASK_VARIATION
             val text = cls == InputType.TYPE_CLASS_TEXT
-            val sensitive = type == InputType.TYPE_NULL ||
-                (text && variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,
-                    InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
-                (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) ||
-                ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+            val password = (text && variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
+                (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+            val noLearning = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+            // Keep privacy protection (no word learning / no clipboard capture) for no-learning and TYPE_NULL,
+            // while still allowing Vietnamese Telex accents in search bars and incognito search boxes.
+            val sensitive = type == InputType.TYPE_NULL || password || noLearning
             val email = text && variation in listOf(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
             val url = text && variation == InputType.TYPE_TEXT_VARIATION_URI
             val numeric = cls in listOf(InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_DATETIME)
@@ -30,9 +33,9 @@ data class EditorPolicy(val numeric: Boolean, val phone: Boolean, val direct: Bo
             val forceNewline = zaloNewline && info?.packageName == "com.zing.zalo" &&
                 text && !sensitive && !email && !url && requestedAction == EditorInfo.IME_ACTION_SEND
             val action = if (forceNewline) EditorInfo.IME_ACTION_NONE else requestedAction
-            return EditorPolicy(numeric, cls == InputType.TYPE_CLASS_PHONE, sensitive || email || numeric,
+            return EditorPolicy(numeric, cls == InputType.TYPE_CLASS_PHONE, password || email || numeric,
                 sensitive, email, url, type and InputType.TYPE_NUMBER_FLAG_DECIMAL != 0,
-                type and InputType.TYPE_NUMBER_FLAG_SIGNED != 0, multiline || forceNewline, action)
+                type and InputType.TYPE_NUMBER_FLAG_SIGNED != 0, multiline || forceNewline, action, password)
         }
     }
 }
@@ -43,6 +46,7 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
     private val connection: () -> InputConnection?) {
     private val engine = LanguageEngine()
     private var englishWord = ""
+    private var composingActive = false
     val currentWord: String get() = if (engine.raw.isNotEmpty()) engine.text else englishWord
     val learningAllowed: Boolean get() = !policy.sensitive && !policy.numeric && !policy.email && !policy.url
     fun acceptSuggestion(word: String): Boolean {
@@ -51,8 +55,14 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
         if (!ic.getSelectedText(0).isNullOrEmpty()) return false
         val base = if (engine.raw.isNotEmpty()) composingStart else if (englishWord.isNotEmpty()) expectedEnd - englishWord.length else expectedEnd
         if (englishWord.isNotEmpty() && (base < 0 || ic.getTextBeforeCursor(englishWord.length, 0)?.toString() != englishWord || !ic.setComposingRegion(base, expectedEnd))) return false
-        if (!ic.commitText(word, 1)) return false
-        engine.clear(); englishWord = ""; composingStart = -1; recent = null
+        val wrote = if (engine.raw.isNotEmpty() && !composingActive) {
+            val prev = engine.text
+            ic.getTextBeforeCursor(prev.length, 0)?.toString() == prev && replaceBeforeCursor(ic, prev, word)
+        } else {
+            ic.commitText(word, 1)
+        }
+        if (!wrote) return false
+        engine.clear(); englishWord = ""; composingStart = -1; composingActive = false; recent = null
         if (base >= 0) expectedEnd = base + word.length
         ic.finishComposingText()
         literal(" ")
@@ -70,6 +80,24 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
     private data class RecentWord(val raw: String, val text: String, val end: Int, val expires: Long)
     private var recent: RecentWord? = null
     companion object { const val LATE_ACCENT_MS = 3000L }
+
+    /** Minimal-diff replacement right before the caret for search inputs that strip/reject composing spans. */
+    private fun replaceBeforeCursor(ic: InputConnection, prev: String, next: String): Boolean {
+        var common = 0
+        val limit = minOf(prev.length, next.length)
+        while (common < limit && prev[common] == next[common]) common++
+        val deleteCount = prev.length - common
+        val insertText = next.substring(common)
+        ic.beginBatchEdit()
+        return try {
+            val deleted = if (deleteCount > 0) ic.deleteSurroundingText(deleteCount, 0) else true
+            if (!deleted) false
+            else if (insertText.isNotEmpty()) ic.commitText(insertText, 1)
+            else true
+        } finally {
+            ic.endBatchEdit()
+        }
+    }
 
     private fun matchesRecent(ic: InputConnection, word: RecentWord): Boolean {
         val tail = word.text + " "
@@ -136,21 +164,29 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
         ic.beginBatchEdit()
         try {
             if (end >= word.length && ic.setComposingRegion(end - word.length, end)) {
-                handled = true
                 if (ic.setComposingText(amended, 1)) {
+                    handled = true
                     engine.restore(word + c)
                     composingStart = end - word.length
+                    composingActive = true
                     expectedEnd = end
                     selectionEnd = end
                 } else {
                     ic.finishComposingText()
+                    if (replaceBeforeCursor(ic, word, amended)) {
+                        handled = true
+                        engine.restore(word + c)
+                        composingStart = end - word.length
+                        composingActive = false
+                        expectedEnd = end
+                        selectionEnd = end
+                    }
                 }
-            } else if (ic.deleteSurroundingText(word.length, 0)) {
+            } else if (replaceBeforeCursor(ic, word, amended)) {
                 handled = true
-                if (ic.setComposingText(amended, 1)) {
-                    engine.restore(word + c)
-                    composingStart = if (expectedEnd >= word.length) expectedEnd - word.length else -1
-                }
+                engine.restore(word + c)
+                composingStart = if (expectedEnd >= word.length) expectedEnd - word.length else -1
+                composingActive = false
             }
         } finally { ic.endBatchEdit() }
         return handled
@@ -162,6 +198,7 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
         selectionEnd = info?.initialSelEnd ?: -1
         expectedEnd = selectionEnd
         composingStart = -1
+        composingActive = false
         justSpaced = false
         afterLetterSpace = false
         resetSpace()
@@ -169,7 +206,7 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
     /** Some editors mask caps modes by their own input flags. Use a bounded, transient
      * sentence-boundary check when that happens; never read direct/sensitive fields. */
     fun shouldCapitalize(enabled: Boolean): Boolean {
-        if (!enabled || policy.direct || policy.url || currentWord.isNotEmpty() || afterLetterSpace) return false
+        if (!enabled || policy.direct || policy.sensitive || policy.url || currentWord.isNotEmpty() || afterLetterSpace) return false
         val ic = connection() ?: return false
         val mode = InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         if (ic.getCursorCapsMode(mode) and mode != 0) return true
@@ -184,12 +221,13 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
 
     fun finish() {
         recent = null
-        if (engine.raw.isNotEmpty()) connection()?.finishComposingText()
+        if (engine.raw.isNotEmpty() && composingActive) connection()?.finishComposingText()
         engine.clear(); englishWord = ""
         composingStart = -1
+        composingActive = false
     }
     fun abandon() {
-        engine.clear(); englishWord = ""; recent = null; composingStart = -1
+        engine.clear(); englishWord = ""; recent = null; composingStart = -1; composingActive = false
         justSpaced = false; afterLetterSpace = false; resetSpace()
     }
     fun selection(start: Int, end: Int, candidatesStart: Int, candidatesEnd: Int) {
@@ -205,10 +243,26 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
         if (start != end || end != expectedEnd) englishWord = ""
         selectionEnd = end
         if (engine.raw.isNotEmpty()) {
-            // Delayed own callbacks may carry an older span length. Never rewrite from a callback.
-            val outside = start != end || candidatesStart < 0 || start != candidatesEnd
-            if (outside) { finish(); expectedEnd = end; justSpaced = false; afterLetterSpace = false; resetSpace() }
-            else { composingStart = candidatesStart; expectedEnd = end }
+            if (start == end && candidatesStart >= 0 && start == candidatesEnd) {
+                composingStart = candidatesStart
+                expectedEnd = end
+                composingActive = true
+            } else if (start == end && candidatesStart < 0 && (expectedEnd < 0 || end == expectedEnd)) {
+                // Some search bars (SearchView, AutoCompleteTextView, WebView, OEM search) strip the
+                // composing span on every keystroke while leaving the caret right after our word.
+                val current = engine.text
+                val ic = connection()
+                if (current.isNotEmpty() && ic != null &&
+                    ic.getTextBeforeCursor(current.length, 0)?.toString() == current) {
+                    composingActive = false
+                    composingStart = if (end >= current.length) end - current.length else -1
+                    expectedEnd = end
+                } else {
+                    finish(); expectedEnd = end; justSpaced = false; afterLetterSpace = false; resetSpace()
+                }
+            } else {
+                finish(); expectedEnd = end; justSpaced = false; afterLetterSpace = false; resetSpace()
+            }
         }
         if (end != expectedEnd) { justSpaced = false; afterLetterSpace = false; resetSpace() }
         if (engine.raw.isEmpty()) expectedEnd = end
@@ -231,14 +285,39 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
             ic.commitText(c.toString(), 1)
             return
         }
-        if (engine.raw.isEmpty()) composingStart = expectedEnd
         if (engine.raw.length >= 64) finish()
+        // Fallback minimal-diff commit path when a search bar stripped/rejected the composing span.
+        if (engine.raw.isNotEmpty() && !composingActive) {
+            val prev = engine.text
+            if (ic.getTextBeforeCursor(prev.length, 0)?.toString() == prev) {
+                val value = engine.add(c)
+                if (replaceBeforeCursor(ic, prev, value)) {
+                    if (composingStart >= 0) expectedEnd = composingStart + value.length
+                    else if (expectedEnd >= prev.length) expectedEnd += value.length - prev.length
+                    return
+                }
+            }
+            engine.clear()
+            composingStart = expectedEnd
+        }
+        val wasEmpty = engine.raw.isEmpty()
+        if (wasEmpty) composingStart = expectedEnd
+        val prev = engine.text
         val value = engine.add(c)
         if (composingStart >= 0) expectedEnd = composingStart + value.length
-        if (!ic.setComposingText(value, 1)) {
-            engine.clear()
-            composingStart = -1
-            // An editor rejecting composing is left untouched; never retry a possibly applied write.
+        if (ic.setComposingText(value, 1)) {
+            composingActive = true
+        } else {
+            // Editor rejected setComposingText (common in custom search/filter inputs): fall back to commitText diff.
+            val committed = if (wasEmpty) ic.commitText(value, 1)
+            else ic.getTextBeforeCursor(prev.length, 0)?.toString() == prev && replaceBeforeCursor(ic, prev, value)
+            if (committed) {
+                composingActive = false
+            } else {
+                engine.clear()
+                composingStart = -1
+                composingActive = false
+            }
         }
     }
     fun literal(value: String) {
@@ -285,6 +364,26 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
             type != Character.ENCLOSING_MARK
     }
 
+    private fun stepGrapheme(text: String, pos: Int, direction: Int): Int {
+        if (direction > 0) {
+            if (pos >= text.length) return text.length
+            val next = pos + 1
+            if (isSimpleBmpChar(text[pos]) && (next >= text.length || isSimpleBmpChar(text[next]))) return next
+            val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
+            iterator.setText(text)
+            val boundary = iterator.following(pos)
+            return if (boundary != BreakIterator.DONE) boundary else next
+        } else {
+            if (pos <= 0) return 0
+            val prev = pos - 1
+            if (isSimpleBmpChar(text[prev]) && (prev == 0 || isSimpleBmpChar(text[prev - 1]))) return prev
+            val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
+            iterator.setText(text)
+            val boundary = iterator.preceding(pos)
+            return if (boundary != BreakIterator.DONE) boundary else prev
+        }
+    }
+
     private fun deleteWordCount(before: String): Int {
         if (before.isEmpty()) return 0
         var i = before.length
@@ -324,12 +423,22 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
         if (engine.raw.isNotEmpty()) {
             if (repeatDepth >= 11) {
                 finish()
-            } else {
+            } else if (composingActive) {
                 val value = engine.backspace()
                 expectedEnd = if (composingStart >= 0) composingStart + value.length else -1
                 ic.setComposingText(value, 1)
-                if (value.isEmpty()) { ic.finishComposingText(); composingStart = -1 }
+                if (value.isEmpty()) { ic.finishComposingText(); composingStart = -1; composingActive = false }
                 return
+            } else {
+                val prev = engine.text
+                if (ic.getTextBeforeCursor(prev.length, 0)?.toString() == prev) {
+                    val value = engine.backspace()
+                    replaceBeforeCursor(ic, prev, value)
+                    expectedEnd = if (composingStart >= 0) composingStart + value.length else -1
+                    if (value.isEmpty()) composingStart = -1
+                    return
+                }
+                engine.clear(); composingStart = -1
             }
         }
         if (repeatDepth == 0) {
@@ -344,6 +453,7 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
                         if (newEnd >= cached.text.length && ic.setComposingRegion(newEnd - cached.text.length, newEnd)) {
                             engine.restore(cached.raw)
                             composingStart = newEnd - cached.text.length
+                            composingActive = true
                         }
                         return
                     }
@@ -383,14 +493,79 @@ class EditorAdapter(private val clock: () -> Long = { android.os.SystemClock.upt
         if (boundary == 0 && fullBefore.length == 128) return
         if (boundary >= 0) ic.deleteSurroundingText(end - boundary, 0)
     }
+
+    /** Moves the caret smoothly inside the current input field via clamped setSelection;
+     * never sends DPAD key events past text boundaries so focus cannot jump to Send/adjacent buttons. */
     fun move(direction: Int) {
+        if (direction == 0) return
         finish(); justSpaced = false; afterLetterSpace = false; resetSpace()
-        val code = if (direction > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
-        connection()?.apply {
-            sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-            sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        val ic = connection() ?: return
+        val dir = if (direction > 0) 1 else -1
+
+        // 1. Primary path: full ExtractedText with exact caret bounds (zero focus escape, zero DPAD lag).
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        if (extracted?.text != null && extracted.selectionStart >= 0 && extracted.selectionEnd >= 0) {
+            val text = extracted.text.toString()
+            val selStart = extracted.selectionStart.coerceIn(0, text.length)
+            val selEnd = extracted.selectionEnd.coerceIn(0, text.length)
+            val next = if (selStart != selEnd) {
+                if (dir > 0) selEnd else selStart
+            } else {
+                if (dir > 0 && selEnd >= text.length) return
+                if (dir < 0 && selStart <= 0) return
+                stepGrapheme(text, selEnd, dir)
+            }
+            if (ic.setSelection(next, next)) {
+                selectionEnd = next
+                expectedEnd = next
+            }
+            return
         }
+
+        // 2. API 31+ SurroundingText path (handles WebViews / Compose fields where ExtractedText is null).
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val st = ic.getSurroundingText(64, 64, 0)
+            if (st != null) {
+                val full = st.text.toString()
+                val relStart = st.selectionStart.coerceIn(0, full.length)
+                val relEnd = st.selectionEnd.coerceIn(0, full.length)
+                if (relStart == relEnd) {
+                    if (dir > 0 && relEnd >= full.length) return
+                    if (dir < 0 && relStart <= 0) return
+                }
+                if (st.offset >= 0) {
+                    val nextRel = if (relStart != relEnd) {
+                        if (dir > 0) relEnd else relStart
+                    } else {
+                        stepGrapheme(full, relEnd, dir)
+                    }
+                    val nextAbs = (st.offset + nextRel).coerceAtLeast(0)
+                    if (ic.setSelection(nextAbs, nextAbs)) {
+                        selectionEnd = nextAbs
+                        expectedEnd = nextAbs
+                    }
+                    return
+                }
+                // Guaranteed at least one character in the requested direction — safe from jumping focus.
+                val code = if (dir > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                return
+            }
+        }
+
+        // 3. Legacy fallback: strictly verify text exists in the requested direction before sending DPAD.
+        val hasNeighbor = if (dir > 0) {
+            !ic.getTextAfterCursor(1, 0).isNullOrEmpty()
+        } else {
+            !ic.getTextBeforeCursor(1, 0).isNullOrEmpty()
+        }
+        if (!hasNeighbor) return
+        val code = if (dir > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
+
     fun enter() {
         finish(); justSpaced = false; afterLetterSpace = false; resetSpace()
         val ic = connection() ?: return

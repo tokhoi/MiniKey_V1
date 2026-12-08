@@ -4,13 +4,37 @@ enum class KeyboardMode { ABC, NUMBERS, SYMBOLS, EMOJI, NUMPAD, CLIPBOARD, EXTEN
 enum class ShiftState { LOWER, ONCE, LOCKED }
 data class KeySpec(val label: String, val value: String = label, val width: Float = 1f,
     val description: String = label, val variants: List<String> = emptyList(), val control: Boolean = false,
-    val leadGap: Float = 0f, val trailGap: Float = 0f)
+    val leadGap: Float = 0f, val trailGap: Float = 0f, val hint: String? = null)
 data class RowSpec(val keys: List<KeySpec>, val inset: Float = 0f, val heightFactor: Float = 1f)
 object KeyboardLayout {
     private val variants = mapOf(
         'a' to listOf("à", "á", "ả", "ã", "ạ", "ă", "â"), 'e' to listOf("è", "é", "ẻ", "ẽ", "ẹ", "ê"),
         'o' to listOf("ò", "ó", "ỏ", "õ", "ọ", "ô", "ơ"), 'u' to listOf("ù", "ú", "ủ", "ũ", "ụ", "ư"),
         'i' to listOf("ì", "í", "ỉ", "ĩ", "ị"), 'y' to listOf("ỳ", "ý", "ỷ", "ỹ", "ỵ"), 'd' to listOf("đ"))
+    private val numberRowExtras = mapOf(
+        '1' to ("!" to listOf("!", "¡")),
+        '2' to ("@" to listOf("@")),
+        '3' to ("#" to listOf("#")),
+        '4' to ("$" to listOf("$", "₫", "€", "£", "¥")),
+        '5' to ("%" to listOf("%")),
+        '6' to ("^" to listOf("^", "~")),
+        '7' to ("&" to listOf("&")),
+        '8' to ("*" to listOf("*", "•")),
+        '9' to ("(" to listOf("(", "[", "{")),
+        '0' to (")" to listOf(")", "]", "}", "°"))
+    )
+    private val topLetterExtras = mapOf(
+        'q' to ("1" to listOf("1", "!", "@")),
+        'w' to ("2" to listOf("2", "@", "#")),
+        'e' to ("3" to listOf("3", "#")),
+        'r' to ("4" to listOf("4", "$", "₫")),
+        't' to ("5" to listOf("5", "%")),
+        'y' to ("6" to listOf("6", "^")),
+        'u' to ("7" to listOf("7", "&")),
+        'i' to ("8" to listOf("8", "*")),
+        'o' to ("9" to listOf("9", "(")),
+        'p' to ("0" to listOf("0", ")"))
+    )
     private val symbolVariants = mapOf(
         '0' to listOf("°"),
         '-' to listOf("–", "—", "•", "+"),
@@ -22,12 +46,20 @@ object KeyboardLayout {
         '!' to listOf("¡"),
         '\'' to listOf("‘", "’", "`")
     )
-    private fun letters(s: String) = s.map { KeySpec(it.toString(), variants = variants[it].orEmpty()) }
+    private fun letters(s: String, topShortcuts: Boolean = false) = s.map { ch ->
+        val extra = if (topShortcuts) topLetterExtras[ch] else null
+        val list = if (extra != null) extra.second + variants[ch].orEmpty() else variants[ch].orEmpty()
+        KeySpec(ch.toString(), variants = list, hint = extra?.first)
+    }
+    private fun topNumberRow() = "1234567890".map { ch ->
+        val extra = numberRowExtras[ch]
+        KeySpec(ch.toString(), variants = extra?.second.orEmpty(), hint = extra?.first)
+    }
     private fun symbols(s: String, width: Float = 1f) = s.map { KeySpec(it.toString(), width = width, variants = symbolVariants[it].orEmpty()) }
     private fun ctrl(label: String, value: String, width: Float = 1f, description: String = label,
         leadGap: Float = 0f, trailGap: Float = 0f) =
         KeySpec(label, value, width, description, control = true, leadGap = leadGap, trailGap = trailGap)
-    fun rows(mode: KeyboardMode, policy: EditorPolicy, shift: ShiftState, telex: Boolean): List<RowSpec> {
+    fun rows(mode: KeyboardMode, policy: EditorPolicy, shift: ShiftState, telex: Boolean, numberRow: Boolean = false): List<RowSpec> {
         val action = when (policy.action) { 2 -> "Đi"; 3 -> "Tìm"; 4 -> "Gửi"; 5 -> "Tiếp"; 6 -> "Xong"; 7 -> "Trước"; else -> "↵" }
         val enter = ctrl(action, "ENTER", 1.65f, if (action == "↵") "Xuống dòng" else action)
         val delete = ctrl("⌫", "DELETE", 1.32f, "Xóa", leadGap = .18f)
@@ -50,16 +82,18 @@ object KeyboardLayout {
         if (policy.url) bottom += KeySpec("/", width = .8f)
         bottom += KeySpec(if (telex) "VI · Telex" else "EN", "SPACE", 4.35f, "Khoảng trắng; " + (if (telex) "Tiếng Việt Telex" else "English") + "; giữ rồi rê để di chuyển con trỏ")
         bottom += if (mode == KeyboardMode.ABC && !policy.url && !policy.email)
-            KeySpec(",", width = .75f, description = "Phẩy; giữ để chọn dấu câu", variants = listOf(".", "?", "!", "…", "-"))
+            KeySpec(",", width = .75f, description = "Phẩy; giữ để chọn dấu chấm hoặc dấu câu", variants = listOf(".", "?", "!", "…", "-"), hint = ".")
         else KeySpec(".", width = .75f, description = "Chấm; giữ để chọn dấu câu", variants = listOf(",", "?", "!", "…", "-"))
         bottom += enter
         return when (mode) {
-            KeyboardMode.ABC -> listOf(
-                RowSpec(letters("qwertyuiop")),
-                RowSpec(letters("asdfghjkl"), .5f),
-                RowSpec(listOf(ctrl(if (shift == ShiftState.LOCKED) "⇪" else "⇧", "SHIFT", 1.32f,
-                    "Shift: " + shift.name, trailGap = .18f)) + letters("zxcvbnm") + delete),
-                RowSpec(bottom))
+            KeyboardMode.ABC -> buildList {
+                if (numberRow) add(RowSpec(topNumberRow(), heightFactor = .78f))
+                add(RowSpec(letters("qwertyuiop", topShortcuts = !numberRow)))
+                add(RowSpec(letters("asdfghjkl"), .5f))
+                add(RowSpec(listOf(ctrl(if (shift == ShiftState.LOCKED) "⇪" else "⇧", "SHIFT", 1.32f,
+                    "Shift: " + shift.name, trailGap = .18f)) + letters("zxcvbnm") + delete))
+                add(RowSpec(bottom))
+            }
             KeyboardMode.NUMBERS -> listOf(
                 RowSpec(symbols("1234567890")),
                 RowSpec(symbols("-/:;()$&@\"")),

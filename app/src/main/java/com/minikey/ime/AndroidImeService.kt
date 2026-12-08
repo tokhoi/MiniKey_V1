@@ -40,12 +40,14 @@ class AndroidImeService : InputMethodService(), SharedPreferences.OnSharedPrefer
     private var lastShift = 0L
     private var manualShift = false
     private var telex = true
+    private var numberRow = false
     private var autoCapitalize = true
     private var lateAccents = true
     private var doubleSpace = true
     private var zaloNewline = true
     private fun refreshPrefs() {
         telex = prefs.getBoolean("telex", true)
+        numberRow = prefs.getBoolean("number_row", false)
         autoCapitalize = prefs.getBoolean("auto_capitalize", true)
         lateAccents = prefs.getBoolean("late_accents", true)
         doubleSpace = prefs.getBoolean("double_space", true)
@@ -219,7 +221,7 @@ class AndroidImeService : InputMethodService(), SharedPreferences.OnSharedPrefer
             keyboard?.render(emptyList(), shift, editor.policy.sensitive, telex); keyboard?.quickActions()
         } else if (mode == KeyboardMode.EMOJI) {
             keyboard?.render(emptyList(), shift, editor.policy.sensitive, telex); keyboard?.emoji()
-        } else keyboard?.render(KeyboardLayout.rows(mode, editor.policy, shift, telex), shift, editor.policy.sensitive, telex)
+        } else keyboard?.render(KeyboardLayout.rows(mode, editor.policy, shift, telex, numberRow), shift, editor.policy.sensitive, telex)
         updateSuggestions()
     }
     private fun clipboardAction(value: String) {
@@ -303,7 +305,7 @@ class AndroidImeService : InputMethodService(), SharedPreferences.OnSharedPrefer
             }
             "MODE" -> {
                 editor.finish()
-                mode = if (mode == KeyboardMode.ABC) { if (editor.policy.sensitive) KeyboardMode.NUMPAD else KeyboardMode.NUMBERS } else KeyboardMode.ABC
+                mode = if (mode == KeyboardMode.ABC) { if (editor.policy.password) KeyboardMode.NUMPAD else KeyboardMode.NUMBERS } else KeyboardMode.ABC
                 render()
             }
             "PASSWORD_SYMBOLS" -> { editor.finish(); mode = KeyboardMode.NUMBERS; render() }

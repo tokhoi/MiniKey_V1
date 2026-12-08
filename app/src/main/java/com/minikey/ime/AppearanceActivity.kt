@@ -138,7 +138,7 @@ class AppearanceActivity : Activity(), SharedPreferences.OnSharedPreferenceChang
     private fun renderKeyboard() {
         autoShift()
         if (::keyboard.isInitialized) {
-            keyboard.render(KeyboardLayout.rows(mode, editor.policy, shift, prefs.getBoolean("telex", true)),
+            keyboard.render(KeyboardLayout.rows(mode, editor.policy, shift, prefs.getBoolean("telex", true), prefs.getBoolean("number_row", false)),
                 shift, editor.policy.sensitive, prefs.getBoolean("telex", true))
             updateSuggestions()
             if (mode == KeyboardMode.EXTEND) keyboard.quickActions()

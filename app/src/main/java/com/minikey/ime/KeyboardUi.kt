@@ -1,11 +1,17 @@
 package com.minikey.ime
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -19,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /** High-speed multi-touch keyboard surface with zero-IPC reusable preview overlay and in-place shift updates. */
 class KeyboardUi(context: Context, private val action: (String) -> Unit,
@@ -29,6 +36,38 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
     private val deleteHoldDelayMs = 220L
+    private val spaceHoldDelayMs = 240L
+    private val variantHoldDelayMs = 300L
+
+    private class KeyButtonView(context: Context, private val hintText: String?) : TextView(context) {
+        private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.RIGHT
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        var hintShadow = false
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val hint = hintText ?: return
+            if (width <= 0 || height <= 0) return
+            val d = resources.displayMetrics.density
+            val baseColor = currentTextColor
+            val alpha = (Color.alpha(baseColor) * 0.54f).toInt().coerceIn(72, 165)
+            hintPaint.color = Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+            hintPaint.textSize = (if (hint == ".") 13.5f else 9.2f) * d
+            if (hintShadow) {
+                hintPaint.setShadowLayer(
+                    1.0f * d, 0f, 0.35f * d,
+                    if (baseColor == Color.WHITE) 0x99000000.toInt() else 0x99ffffff.toInt()
+                )
+            } else {
+                hintPaint.clearShadowLayer()
+            }
+            val x = width - 6.2f * d
+            val y = (if (hint == ".") 15.5f else 14.5f) * d
+            canvas.drawText(hint, x, y, hintPaint)
+        }
+    }
 
     private data class RenderedKey(
         val button: TextView,
@@ -37,6 +76,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         var variants: List<String>,
         val rowView: View
     )
+    private data class TrailPoint(val x: Float, val y: Float, val timeMs: Long)
     private class PointerState(
         val pointerId: Int,
         val key: RenderedKey,
@@ -44,6 +84,10 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         val downX: Float,
         val downY: Float,
         var lastX: Float,
+        var currentX: Float = downX,
+        var currentY: Float = downY,
+        var accumX: Float = 0f,
+        var lastDir: Int = 0,
         var longPress: Boolean = false,
         var cancelled: Boolean = false,
         var committed: Boolean = false,
@@ -53,13 +97,47 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         var repeatRunnable: Runnable? = null
     )
 
-    private val renderedKeys = ArrayList<RenderedKey>(40)
+    private val renderedKeys = ArrayList<RenderedKey>(50)
     private val footerGlassViews = ArrayList<View>(2)
-    private val keyRows = ArrayList<View>(5)
+    private val keyRows = ArrayList<View>(6)
+    private var suggestionRowView: View? = null
+    private var footerRowView: View? = null
     private val tiltState = GlassTiltState()
     private var tiltHostActive = false
     private val tiltSensor = GlassTiltSensor(context, tiltState) { invalidateGlassTilt() }
     private val suggestionCells = ArrayList<TextView>(3)
+
+    // Smooth spacebar trackpad state (hides keys & draws fluid finger-following swipe trail).
+    private var trackpadActive = false
+    val isTrackpadActive: Boolean get() = trackpadActive
+    private var trackpadProgress = 0f
+    private var trackpadFingerX = 0f
+    private var trackpadFingerY = 0f
+    private var trackpadOrbX = 0f
+    private var trackpadOrbY = 0f
+    private var trackpadPulse = 0f
+    private var trackpadStepDir = 0
+    private var trackpadLastFrameMs = 0L
+    private val trackpadTrail = ArrayDeque<TrailPoint>(32)
+    private val trackpadGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val trackpadGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val trackpadCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val trackpadOrbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val trackpadRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val trackpadArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
     fun suggestions(values: List<String>) {
         suggestionCells.forEachIndexed { index, cell ->
             val word = values.getOrNull(index)
@@ -79,6 +157,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
             }
             suggestionCells.add(cell); row.addView(cell, LayoutParams(0, dp(36f), 1f))
         }
+        suggestionRowView = row
         addView(row); suggestions(emptyList())
     }
     private val pointers = LinkedHashMap<Int, PointerState>(6)
@@ -89,6 +168,8 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
     private var previewBubble: TextView? = null
     private var variantStrip: LinearLayout? = null
     private var variantCells: List<TextView> = emptyList()
+    private var variantReversed = false
+    private var variantStepPx = 1
     private var overlayOwnerPid: Int = -1
     private var overlayWidth = 0
     private var overlayHeight = 0
@@ -117,7 +198,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         private set
     private var pendingTapTime: Long? = null
     private var suppressClickHaptic = false
-    private fun emit(value: String, time: Long = android.os.SystemClock.uptimeMillis()) {
+    private fun emit(value: String, time: Long = SystemClock.uptimeMillis()) {
         lastActionTime = time
         action(value)
     }
@@ -148,10 +229,203 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         }
     }
 
+    private fun animateChromeForTrackpad(hidden: Boolean, immediate: Boolean = false) {
+        val targetAlpha = if (hidden) 0f else 1f
+        val targetScale = if (hidden) 0.96f else 1f
+        val dur = if (hidden) 140L else 155L
+        fun applyTo(v: View?) {
+            v ?: return
+            v.animate().cancel()
+            if (immediate) {
+                v.alpha = targetAlpha; v.scaleX = targetScale; v.scaleY = targetScale
+            } else {
+                v.animate()
+                    .alpha(targetAlpha)
+                    .scaleX(targetScale)
+                    .scaleY(targetScale)
+                    .setDuration(dur)
+                    .setInterpolator(pressInEase)
+                    .start()
+            }
+        }
+        applyTo(suggestionRowView)
+        for (i in 0 until keyRows.size) applyTo(keyRows[i])
+        applyTo(footerRowView)
+    }
+
+    private fun enterTrackpad(x: Float, y: Float) {
+        val cx = x.coerceIn(dpF(12f), maxOf(dpF(12f), width - dpF(12f)))
+        val cy = y.coerceIn(dpF(12f), maxOf(dpF(12f), height - dpF(12f)))
+        val now = SystemClock.uptimeMillis()
+        trackpadActive = true
+        trackpadFingerX = cx
+        trackpadFingerY = cy
+        trackpadOrbX = cx
+        trackpadOrbY = cy
+        trackpadPulse = 0.85f
+        trackpadStepDir = 0
+        trackpadLastFrameMs = now
+        trackpadTrail.clear()
+        trackpadTrail.addLast(TrailPoint(cx, cy, now))
+        hideOverlayViews(immediate = true)
+        animateChromeForTrackpad(hidden = true, immediate = false)
+        postInvalidateOnAnimation()
+    }
+
+    private fun updateTrackpadPoint(x: Float, y: Float) {
+        if (!trackpadActive) return
+        val cx = x.coerceIn(dpF(12f), maxOf(dpF(12f), width - dpF(12f)))
+        val cy = y.coerceIn(dpF(12f), maxOf(dpF(12f), height - dpF(12f)))
+        val now = SystemClock.uptimeMillis()
+        trackpadFingerX = cx
+        trackpadFingerY = cy
+        val last = trackpadTrail.lastOrNull()
+        if (last == null || hypot((cx - last.x).toDouble(), (cy - last.y).toDouble()) >= dpF(2f)) {
+            if (trackpadTrail.size >= 30) trackpadTrail.removeFirst()
+            trackpadTrail.addLast(TrailPoint(cx, cy, now))
+        }
+        postInvalidateOnAnimation()
+    }
+
+    private fun exitTrackpad(immediate: Boolean = false) {
+        val wasActive = trackpadActive
+        trackpadActive = false
+        if (wasActive || immediate) {
+            animateChromeForTrackpad(hidden = false, immediate = immediate)
+        }
+        if (immediate) {
+            trackpadProgress = 0f
+            trackpadPulse = 0f
+            trackpadStepDir = 0
+            trackpadTrail.clear()
+            invalidate()
+        } else if (wasActive || trackpadProgress > 0.004f || trackpadTrail.isNotEmpty()) {
+            trackpadLastFrameMs = SystemClock.uptimeMillis()
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private fun colorWithAlpha(rgb: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (!trackpadActive && trackpadProgress <= 0.004f && trackpadTrail.isEmpty()) return
+
+        val now = SystemClock.uptimeMillis()
+        val dt = if (trackpadLastFrameMs == 0L) 16L else (now - trackpadLastFrameMs).coerceIn(4L, 34L)
+        trackpadLastFrameMs = now
+
+        trackpadProgress = if (trackpadActive) {
+            (trackpadProgress + dt / 145f).coerceAtMost(1f)
+        } else {
+            (trackpadProgress - dt / 170f).coerceAtLeast(0f)
+        }
+        val follow = (dt * 0.030f).coerceIn(0.18f, 0.72f)
+        trackpadOrbX += (trackpadFingerX - trackpadOrbX) * follow
+        trackpadOrbY += (trackpadFingerY - trackpadOrbY) * follow
+        trackpadPulse = (trackpadPulse - dt / 190f).coerceAtLeast(0f)
+
+        val trailTtl = 280L
+        while (trackpadTrail.isNotEmpty() && now - trackpadTrail.first().timeMs > trailTtl) {
+            trackpadTrail.removeFirst()
+        }
+
+        val p = trackpadProgress
+        if (p > 0.004f && width > 0 && height > 0) {
+            val lightAccent = KeyboardAppearance.mix(appearance.accent or 0xff000000.toInt(), Color.WHITE, if (dark) 0.36f else 0.12f)
+            val coreColor = if (dark) Color.WHITE else KeyboardAppearance.mix(appearance.accent or 0xff000000.toInt(), Color.BLACK, 0.25f)
+
+            // 1. Subtle horizontal guide axis aligned smoothly with finger Y.
+            val railMargin = dpF(24f)
+            val railLeft = railMargin
+            val railRight = (width - railMargin).coerceAtLeast(railLeft + 1f)
+            val railY = trackpadOrbY
+            trackpadGuidePaint.strokeWidth = maxOf(1f, dpF(0.65f))
+            trackpadGuidePaint.shader = LinearGradient(
+                railLeft, railY, railRight, railY,
+                intArrayOf(
+                    colorWithAlpha(coreColor, 0),
+                    colorWithAlpha(coreColor, (44 * p).toInt()),
+                    colorWithAlpha(lightAccent, (92 * p).toInt()),
+                    colorWithAlpha(coreColor, (44 * p).toInt()),
+                    colorWithAlpha(coreColor, 0)
+                ),
+                floatArrayOf(0f, 0.2f, 0.5f, 0.8f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawLine(railLeft, railY, railRight, railY, trackpadGuidePaint)
+
+            // 2. Fluid tapered swipe trail following the finger movement.
+            if (trackpadTrail.size >= 2) {
+                var prev = trackpadTrail.first()
+                for (i in 1 until trackpadTrail.size) {
+                    val cur = trackpadTrail[i]
+                    val age = (now - cur.timeMs).coerceIn(0L, trailTtl)
+                    val life = (1f - age.toFloat() / trailTtl) * p
+                    if (life > 0.02f) {
+                        trackpadGlowPaint.color = colorWithAlpha(lightAccent, (90 * life * life).toInt())
+                        trackpadGlowPaint.strokeWidth = dpF(20f) * life
+                        canvas.drawLine(prev.x, prev.y, cur.x, cur.y, trackpadGlowPaint)
+
+                        trackpadCorePaint.color = colorWithAlpha(coreColor, (168 * life).toInt())
+                        trackpadCorePaint.strokeWidth = dpF(4.2f) * life
+                        canvas.drawLine(prev.x, prev.y, cur.x, cur.y, trackpadCorePaint)
+                    }
+                    prev = cur
+                }
+            }
+
+            // 3. Soft glowing orb + hairline ring + directional whisper chevrons at fingertip.
+            val haloRadius = dpF(34f) + dpF(10f) * trackpadPulse
+            trackpadOrbPaint.shader = RadialGradient(
+                trackpadOrbX, trackpadOrbY, haloRadius,
+                intArrayOf(
+                    colorWithAlpha(lightAccent, ((115 + 55 * trackpadPulse) * p).toInt()),
+                    colorWithAlpha(lightAccent, (36 * p).toInt()),
+                    colorWithAlpha(lightAccent, 0)
+                ),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(trackpadOrbX, trackpadOrbY, haloRadius, trackpadOrbPaint)
+
+            val ringRadius = dpF(12.5f) + dpF(3.2f) * trackpadPulse
+            trackpadRingPaint.strokeWidth = maxOf(1f, dpF(0.85f))
+            trackpadRingPaint.color = colorWithAlpha(coreColor, ((130 + 60 * trackpadPulse) * p).toInt())
+            canvas.drawCircle(trackpadOrbX, trackpadOrbY, ringRadius, trackpadRingPaint)
+
+            trackpadOrbPaint.shader = null
+            trackpadOrbPaint.color = colorWithAlpha(coreColor, (220 * p).toInt())
+            canvas.drawCircle(trackpadOrbX, trackpadOrbY, dpF(3.2f) + dpF(0.8f) * trackpadPulse, trackpadOrbPaint)
+
+            val chevOffset = dpF(23f) + dpF(3f) * trackpadPulse
+            val chevSize = dpF(4.2f)
+            trackpadArrowPaint.strokeWidth = dpF(1.35f)
+            val leftAlpha = ((if (trackpadStepDir < 0) 200 else 85) * p).toInt()
+            val rightAlpha = ((if (trackpadStepDir > 0) 200 else 85) * p).toInt()
+            trackpadArrowPaint.color = colorWithAlpha(coreColor, leftAlpha)
+            val lx = trackpadOrbX - chevOffset
+            canvas.drawLine(lx + chevSize, trackpadOrbY - chevSize, lx, trackpadOrbY, trackpadArrowPaint)
+            canvas.drawLine(lx, trackpadOrbY, lx + chevSize, trackpadOrbY + chevSize, trackpadArrowPaint)
+            trackpadArrowPaint.color = colorWithAlpha(coreColor, rightAlpha)
+            val rx = trackpadOrbX + chevOffset
+            canvas.drawLine(rx - chevSize, trackpadOrbY - chevSize, rx, trackpadOrbY, trackpadArrowPaint)
+            canvas.drawLine(rx, trackpadOrbY, rx - chevSize, trackpadOrbY + chevSize, trackpadArrowPaint)
+        }
+
+        if (trackpadActive || trackpadProgress > 0.004f || trackpadTrail.isNotEmpty()) {
+            postInvalidateOnAnimation()
+        } else {
+            trackpadLastFrameMs = 0L
+        }
+    }
+
     fun stop() {
         tiltSensor.stop()
         deleteRepeatDepth = 0
         cancelAllPointers()
+        exitTrackpad(immediate = true)
         directCancel?.invoke(); directCancel = null
         choicesPopup?.dismiss(); choicesPopup = null
         destroyOverlay()
@@ -220,16 +494,25 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         p.key.button.isPressed = false
         if (immediateScaleReset) resetKeyScale(p.key.button) else animateKeyPress(p.key.button, false)
         if (p.key.spec.value == "DELETE") deleteRepeatDepth = 0
-        if (p.key.spec.value == "SPACE") p.key.button.text = p.key.spec.label
+        if (p.key.spec.value == "SPACE") {
+            p.key.button.text = p.key.spec.label
+            if (p.longPress || trackpadActive) exitTrackpad(immediate = immediateScaleReset)
+        }
         if (overlayOwnerPid == p.pointerId) {
             overlayOwnerPid = -1
             hideOverlayViews(immediate = immediateScaleReset)
         }
     }
 
+    private fun resolveVariants(key: KeySpec, upper: Boolean): List<String> {
+        val allowed = !sensitive || key.hint != null || key.value in listOf("+", "-", ".", ",", "0", "*")
+        return if (allowed) key.variants.map { if (upper) it.uppercase() else it } else emptyList()
+    }
+
     fun render(rows: List<RowSpec>, shift: ShiftState, privateField: Boolean, vietnamese: Boolean = true) {
         stop(); removeAllViews()
         renderedKeys.clear(); footerGlassViews.clear(); keyRows.clear(); suggestionCells.clear()
+        suggestionRowView = null; footerRowView = null
         dark = prefs.getBoolean("dark", true)
         hapticEnabled = prefs.getBoolean("haptic", false)
         sensitive = privateField
@@ -257,7 +540,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
             setPadding(gestureEdge, topPad, gestureEdge, bottomPad)
             insets
         }
-        if (!sensitive && prefs.getBoolean("suggestions", true) && rows.firstOrNull()?.keys?.firstOrNull()?.value == "q") addSuggestions()
+        if (!sensitive && prefs.getBoolean("suggestions", true) && rows.any { it.keys.firstOrNull()?.value == "q" }) addSuggestions()
         rows.forEach { spec ->
             val row = LinearLayout(context).apply { orientation = HORIZONTAL }
             addView(row, LayoutParams(LayoutParams.MATCH_PARENT, dp(if (spec.heightFactor < 1f) maxOf(44f, rowHeight * spec.heightFactor) else rowHeight.toFloat())))
@@ -268,8 +551,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
                 val upper = shift != ShiftState.LOWER && key.value.length == 1 && key.value[0].isLetter()
                 val shown = if (upper) key.label.uppercase() else key.label
                 val output = if (upper) key.value.uppercase() else key.value
-                val variants = if (!sensitive || key.value in listOf("+", "-", ".", "0", "*"))
-                    key.variants.map { if (upper) it.uppercase() else it } else emptyList()
+                val variants = resolveVariants(key, upper)
                 val symbol = when (key.value) {
                     "SHIFT" -> if (shift == ShiftState.LOCKED) "keyboard_capslock" else "arrow_upward"
                     "DELETE" -> "backspace"; "EMOJI" -> "mood"
@@ -277,13 +559,14 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
                     else -> null
                 }
                 val primaryAction = key.value == "ENTER" && key.label != "↵"
-                val button = (if (symbol != null) MaterialIconView(context, symbol, if (key.value == "SHIFT") 26f else 23f) else TextView(context)).apply {
+                val button: TextView = (if (symbol != null) MaterialIconView(context, symbol, if (key.value == "SHIFT") 26f else 23f) else KeyButtonView(context, key.hint)).apply {
                     text = shown
                     textSize = when {
                         key.value == "SPACE" -> 15f
                         primaryAction -> 15.5f
                         key.control -> 16f
                         numpad -> 28f
+                        spec.heightFactor < 1f && key.value.length == 1 && key.value[0].isDigit() -> 18.5f
                         else -> 22.5f
                     }
                     typeface = Typeface.create("sans-serif", if (primaryAction) Typeface.BOLD else Typeface.NORMAL)
@@ -329,7 +612,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
                 val shown = if (upper) key.label.uppercase() else key.label
                 val out = if (upper) key.value.uppercase() else key.value
                 rk.output = out
-                rk.variants = if (!sensitive) key.variants.map { if (upper) it.uppercase() else it } else emptyList()
+                rk.variants = resolveVariants(key, upper)
                 rk.button.text = shown
                 rk.button.contentDescription = if (upper) out else key.description
             } else if (key.value == "SHIFT") {
@@ -376,23 +659,28 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
             appearance.liveGlass -> ink
             else -> KeyboardAppearance.ink(effectiveFill)
         })
-        if (appearance.liveGlass && !shiftActive && !primaryAction)
+        val useShadow = appearance.liveGlass && !shiftActive && !primaryAction
+        if (useShadow)
             button.setShadowLayer(dpF(1.1f), 0f, dpF(.4f), if (ink == Color.WHITE) Color.BLACK else Color.WHITE)
         else button.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        if (button is KeyButtonView) button.hintShadow = useShadow
     }
 
     fun clipboard(items: List<ClipboardEntry>, pinned: Boolean, autoEnabled: Boolean, privateField: Boolean, busy: Boolean) {
         stop(); removeAllViews(); renderedKeys.clear(); footerGlassViews.clear(); keyRows.clear()
+        suggestionRowView = null; footerRowView = null
         addView(ClipboardPanel(context, items, pinned, autoEnabled, privateField, busy) { emit(it) }, LayoutParams(-1, -2))
         addFooter(); syncTiltSensor()
     }
     fun quickActions() {
         stop(); removeAllViews(); renderedKeys.clear(); footerGlassViews.clear(); keyRows.clear()
+        suggestionRowView = null; footerRowView = null
         addView(QuickActionsPanel(context, sensitive) { emit(it) }, LayoutParams(-1, -2))
         addFooter(); syncTiltSensor()
     }
     fun emoji() {
         stop(); removeAllViews(); renderedKeys.clear(); footerGlassViews.clear(); keyRows.clear()
+        suggestionRowView = null; footerRowView = null
         addView(EmojiPanel(context) { emit(it) }, LayoutParams(-1, -2))
         addFooter(); syncTiltSensor()
     }
@@ -426,6 +714,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
             isBaselineAligned = false
             setPadding(dp(4f), dp(2f), dp(4f), 0)
         }
+        footerRowView = footer
         addView(footer, LayoutParams(-1, dp(34f + extra)))
         val language = MaterialIconView(context, "language", 21f).apply {
             text = "🌐"; setTextColor(ink); gravity = Gravity.CENTER; isClickable = true; isFocusable = true
@@ -639,37 +928,47 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         val strip = variantStrip ?: return
         overlayAnimGen++
         val topMargin = dp(76f)
-        val cellWidth = dp(40f)
-        val cellHeight = dp(48f)
         val pad = dp(4f)
+        val maxStripW = maxOf(dp(120f), width - dp(8f))
+        val cellWidth = minOf(dp(40f), ((maxStripW - pad * 2) / values.size.coerceAtLeast(1)).coerceAtLeast(dp(28f)))
+        val cellHeight = dp(48f)
+        val stripW = cellWidth * values.size + pad * 2
+        val stripH = cellHeight + pad * 2
+        val keyLeft = rk.rowView.left + rk.button.left
+        val keyTop = rk.rowView.top + rk.button.top
+        val keyCenterX = keyLeft + rk.button.width / 2f
+        val rawX = keyCenterX - stripW / 2f
+        val minX = dpF(4f)
+        val maxX = maxOf(minX, width - stripW - dpF(4f))
+        val targetX = rawX.coerceIn(minX, maxX)
+        val targetY = (keyTop + topMargin - stripH - dpF(6f)).coerceAtLeast(0f)
+
+        // When the key sits near the right edge or the strip clamps leftward, place default
+        // variant (index 0) on the right above the key so the user can smoothly slide left.
+        variantReversed = values.size > 1 && (rawX > maxX || keyCenterX > width * 0.72f)
+        variantStepPx = minOf(dp(34f), maxOf(dp(24f), (cellWidth * 0.85f).toInt()))
+        val displayValues = if (variantReversed) values.asReversed() else values
+
         strip.removeAllViews()
-        val cells = values.map { value ->
+        val cells = displayValues.map { value ->
             TextView(context).apply {
-                text = value; textSize = 22f; gravity = Gravity.CENTER; includeFontPadding = false
+                text = value; textSize = if (cellWidth < dp(34f)) 19.5f else 22f
+                gravity = Gravity.CENTER; includeFontPadding = false
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 strip.addView(this, LayoutParams(cellWidth, cellHeight))
             }
         }
         variantCells = cells
         highlightVariant(selected)
-        val stripW = cellWidth * values.size + pad * 2
-        val stripH = cellHeight + pad * 2
         val lp = strip.layoutParams
         if (lp.width != stripW || lp.height != stripH) {
             lp.width = stripW; lp.height = stripH; strip.layoutParams = lp
         }
-        val keyLeft = rk.rowView.left + rk.button.left
-        val keyTop = rk.rowView.top + rk.button.top
-        val rawX = keyLeft + (rk.button.width - stripW) / 2f
-        val minX = dpF(4f)
-        val maxX = maxOf(minX, width - stripW - dpF(4f))
-        val targetX = rawX.coerceIn(minX, maxX)
-        val targetY = (keyTop + topMargin - stripH - dpF(6f)).coerceAtLeast(0f)
 
         previewBubble?.animate()?.cancel()
         previewBubble?.visibility = GONE
         strip.animate().cancel()
-        strip.pivotX = stripW / 2f
+        strip.pivotX = (keyCenterX - targetX).coerceIn(0f, stripW.toFloat())
         strip.pivotY = stripH.toFloat()
         strip.translationX = targetX
         strip.translationY = targetY + dpF(6f)
@@ -692,8 +991,9 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         val activeColor = if (dark) 0xff0a84ff.toInt() else 0xff007aff.toInt()
         val topActive = KeyboardAppearance.mix(activeColor, Color.WHITE, .24f)
         val normalInk = if (dark) Color.WHITE else Color.BLACK
+        val visualSelected = if (variantReversed) variantCells.lastIndex - selected else selected
         variantCells.forEachIndexed { idx, cell ->
-            if (idx == selected) {
+            if (idx == visualSelected) {
                 cell.setTextColor(Color.WHITE)
                 cell.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(topActive, activeColor)).apply {
                     cornerRadius = dpF(7.5f)
@@ -799,6 +1099,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
     }
 
     private fun handlePointerDown(event: MotionEvent, index: Int) {
+        if (trackpadActive) return
         val pid = event.getPointerId(index)
         val x = event.getX(index)
         val y = event.getY(index)
@@ -852,7 +1153,14 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
                 state.longPress = true
                 when (target.spec.value) {
                     "DELETE" -> { state.repeatCount = 0; handler.post(repeat) }
-                    "SPACE" -> if (!state.committed) { haptic(btn); btn.text = "↔" }
+                    "SPACE" -> if (!state.committed) {
+                        state.lastX = state.currentX
+                        state.accumX = 0f
+                        state.lastDir = 0
+                        haptic(btn)
+                        btn.text = "↔"
+                        enterTrackpad(state.currentX, state.currentY)
+                    }
                     "LANG", "EMOJI" -> if (!state.committed) {
                         state.committed = true
                         pointers.remove(pid)
@@ -875,7 +1183,36 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         } else if (target.spec.value.length == 1 && !sensitive) {
             showPreview(target, target.output, pid)
         }
-        handler.postDelayed(hold, if (target.spec.value == "DELETE") deleteHoldDelayMs else longPressTimeout)
+        val holdDelay = when {
+            target.spec.value == "DELETE" -> deleteHoldDelayMs
+            target.spec.value == "SPACE" -> spaceHoldDelayMs
+            target.variants.isNotEmpty() -> variantHoldDelayMs
+            else -> longPressTimeout
+        }
+        handler.postDelayed(hold, holdDelay)
+    }
+
+    private fun stepTrackpadCursor(x: Float, state: PointerState, btn: View) {
+        val dx = x - state.lastX
+        state.lastX = x
+        if (dx == 0f) return
+        val step = dpF(11.5f)
+        // Reversal hysteresis eliminates micro-wobble jitter when thumb pauses or reverses.
+        val reversing = state.lastDir != 0 && ((dx > 0f && state.lastDir < 0) || (dx < 0f && state.lastDir > 0))
+        val threshold = if (reversing && abs(state.accumX) < dpF(4f)) step + dpF(4f) else step
+        state.accumX += dx
+        if (abs(state.accumX) < threshold) return
+        var stepped = 0
+        while (abs(state.accumX) >= step && stepped < 8) {
+            val direction = if (state.accumX > 0f) 1 else -1
+            state.accumX -= direction * step
+            state.lastDir = direction
+            move(direction)
+            trackpadPulse = 1f
+            trackpadStepDir = direction
+            stepped++
+        }
+        if (stepped > 0) haptic(btn, HapticFeedbackConstants.CLOCK_TICK)
     }
 
     private fun handlePointerMove(event: MotionEvent, index: Int) {
@@ -884,21 +1221,20 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         if (state.cancelled || state.committed) return
         val x = event.getX(index)
         val y = event.getY(index)
+        state.currentX = x
+        state.currentY = y
         val btn = state.key.button
         val localX = (x - (state.key.rowView.left + btn.left)).coerceIn(0f, btn.width.toFloat())
         val localY = (y - (state.key.rowView.top + btn.top)).coerceIn(0f, btn.height.toFloat())
         btn.background?.setHotspot(localX, localY)
 
         if (state.key.spec.value == "SPACE" && state.longPress) {
-            val step = dp(14f)
-            while (abs(x - state.lastX) >= step) {
-                val direction = if (x > state.lastX) 1 else -1
-                move(direction)
-                haptic(btn, HapticFeedbackConstants.CLOCK_TICK)
-                state.lastX += direction * step
-            }
+            updateTrackpadPoint(x, y)
+            stepTrackpadCursor(x, state, btn)
         } else if (state.longPress && state.key.variants.isNotEmpty()) {
-            val next = ((x - state.downX) / dp(34f)).toInt().coerceIn(0, state.key.variants.lastIndex)
+            val delta = if (variantReversed) state.downX - x else x - state.downX
+            val step = variantStepPx.coerceAtLeast(dp(24f))
+            val next = (delta / step).toInt().coerceIn(0, state.key.variants.lastIndex)
             if (next != state.chosen) {
                 state.chosen = next
                 highlightVariant(state.chosen)
@@ -915,10 +1251,10 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         val pid = event.getPointerId(index)
         val state = pointers.remove(pid) ?: return
         val shouldEmit = !state.cancelled && !state.committed
-        val held = state.longPress && event.eventTime - state.downTime >= longPressTimeout
+        val keyValue = state.key.spec.value
+        val held = state.longPress && (keyValue == "SPACE" || state.key.variants.isNotEmpty() || event.eventTime - state.downTime >= longPressTimeout)
         val chosenVariant = state.key.variants.getOrNull(state.chosen)
         val emitOutput = state.key.output
-        val keyValue = state.key.spec.value
         cleanupPointer(state)
         if (shouldEmit && keyValue != "DELETE") {
             if (held && keyValue == "SPACE") Unit
@@ -935,6 +1271,10 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
         var downX = 0f
         var downY = 0f
         var lastX = 0f
+        var curX = 0f
+        var curY = 0f
+        var accumX = 0f
+        var lastDir = 0
         var chosen = 0
         var repeatCount = 0
         val repeat = object : Runnable {
@@ -957,7 +1297,11 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
                 longPress = true
                 when (rk.spec.value) {
                     "DELETE" -> { repeatCount = 0; handler.post(repeat) }
-                    "SPACE" -> { haptic(button); button.text = "↔" }
+                    "SPACE" -> {
+                        lastX = curX; accumX = 0f; lastDir = 0
+                        haptic(button); button.text = "↔"
+                        enterTrackpad(rk.rowView.left + button.left + button.width / 2f, rk.rowView.top + button.top + button.height / 2f)
+                    }
                     "LANG", "EMOJI" -> { active = false; if (rk.spec.value == "EMOJI") emit("TOOLS") else picker() }
                     else -> if (rk.variants.isNotEmpty()) { haptic(button); showVariantStrip(rk, rk.variants, chosen, -2) }
                 }
@@ -968,7 +1312,10 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
             button.isPressed = false
             animateKeyPress(button, false)
             if (rk.spec.value == "DELETE") deleteRepeatDepth = 0
-            if (rk.spec.value == "SPACE") button.text = rk.spec.label
+            if (rk.spec.value == "SPACE") {
+                button.text = rk.spec.label
+                if (longPress || trackpadActive) exitTrackpad()
+            }
             if (overlayOwnerPid == -2) { overlayOwnerPid = -1; hideOverlayViews() }
         }
         button.setOnTouchListener { _, event ->
@@ -977,27 +1324,52 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
                 MotionEvent.ACTION_DOWN -> {
                     directCancel?.invoke(); directCancel = { cleanup() }
                     active = true; cancelled = false; longPress = false; chosen = 0; repeatCount = 0
-                    downX = event.rawX; lastX = downX; downY = event.rawY
+                    downX = event.rawX; lastX = downX; curX = downX; downY = event.rawY; curY = downY
+                    accumX = 0f; lastDir = 0
                     button.background?.setHotspot(event.x, event.y)
                     button.isPressed = true
                     animateKeyPress(button, true)
                     haptic(button)
                     if (rk.spec.value == "DELETE") { deleteRepeatDepth = 0; emit("DELETE", event.eventTime) }
                     else if (rk.spec.value.length == 1 && !sensitive) showPreview(rk, rk.output, -2)
-                    handler.postDelayed(hold, if (rk.spec.value == "DELETE") deleteHoldDelayMs else longPressTimeout)
+                    val holdDelay = when {
+                        rk.spec.value == "DELETE" -> deleteHoldDelayMs
+                        rk.spec.value == "SPACE" -> spaceHoldDelayMs
+                        rk.variants.isNotEmpty() -> variantHoldDelayMs
+                        else -> longPressTimeout
+                    }
+                    handler.postDelayed(hold, holdDelay)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     button.background?.setHotspot(event.x, event.y)
+                    curX = event.rawX; curY = event.rawY
                     if (active) {
                         if (rk.spec.value == "SPACE" && longPress) {
-                            val step = dp(14f)
-                            while (abs(event.rawX - lastX) >= step) {
-                                val direction = if (event.rawX > lastX) 1 else -1
-                                move(direction); lastX += direction * step
+                            updateTrackpadPoint(rk.rowView.left + button.left + event.x, rk.rowView.top + button.top + event.y)
+                            val dx = event.rawX - lastX
+                            lastX = event.rawX
+                            val step = dpF(11.5f)
+                            val reversing = lastDir != 0 && ((dx > 0f && lastDir < 0) || (dx < 0f && lastDir > 0))
+                            val threshold = if (reversing && abs(accumX) < dpF(4f)) step + dpF(4f) else step
+                            accumX += dx
+                            if (abs(accumX) >= threshold) {
+                                var stepped = 0
+                                while (abs(accumX) >= step && stepped < 8) {
+                                    val direction = if (accumX > 0f) 1 else -1
+                                    accumX -= direction * step
+                                    lastDir = direction
+                                    move(direction)
+                                    trackpadPulse = 1f
+                                    trackpadStepDir = direction
+                                    stepped++
+                                }
+                                if (stepped > 0) haptic(button, HapticFeedbackConstants.CLOCK_TICK)
                             }
                         } else if (longPress && rk.variants.isNotEmpty()) {
-                            val next = ((event.rawX - downX) / dp(34f)).toInt().coerceIn(0, rk.variants.lastIndex)
+                            val delta = if (variantReversed) downX - event.rawX else event.rawX - downX
+                            val step = variantStepPx.coerceAtLeast(dp(24f))
+                            val next = (delta / step).toInt().coerceIn(0, rk.variants.lastIndex)
                             if (next != chosen) { chosen = next; highlightVariant(chosen) }
                         } else if (abs(event.rawY - downY) > maxOf(touchSlop * 3, button.height) ||
                             abs(event.rawX - downX) > maxOf(touchSlop * 2, (button.width * 1.25f).toInt())) {
@@ -1008,7 +1380,7 @@ class KeyboardUi(context: Context, private val action: (String) -> Unit,
                 }
                 MotionEvent.ACTION_UP -> {
                     val shouldEmit = active && !cancelled
-                    val held = longPress && event.eventTime - event.downTime >= longPressTimeout
+                    val held = longPress && (rk.spec.value == "SPACE" || rk.variants.isNotEmpty() || event.eventTime - event.downTime >= longPressTimeout)
                     cleanup(); directCancel = null
                     if (shouldEmit && rk.spec.value != "DELETE") {
                         if (held && rk.spec.value == "SPACE") Unit

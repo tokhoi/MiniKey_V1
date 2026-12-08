@@ -218,6 +218,159 @@ class KeyboardTouchSmokeTest {
         SystemClock.sleep(150L)
         assertEquals("Delete must stop immediately after release", countAfterRelease, outputs.size)
     }
+    @Test fun testSpaceTrackpadHidesKeysAndRestoresOnRelease() {
+        val policy = EditorPolicy.from(android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        })
+        instrumentation.runOnMainSync {
+            outputs.clear(); moves.clear()
+            keyboard.render(KeyboardLayout.rows(KeyboardMode.ABC, policy, ShiftState.LOWER, true, numberRow = true), ShiftState.LOWER, false)
+        }
+        instrumentation.waitForIdleSync()
+        var spaceX = 0f
+        var spaceY = 0f
+        instrumentation.runOnMainSync {
+            val row = (0 until keyboard.childCount).map { keyboard.getChildAt(it) }.filterIsInstance<LinearLayout>()
+                .first { r -> (0 until r.childCount).any { r.getChildAt(it).contentDescription?.toString()?.startsWith("Khoảng trắng;") == true } }
+            val sp = (0 until row.childCount).map { row.getChildAt(it) }
+                .first { it.contentDescription?.toString()?.startsWith("Khoảng trắng;") == true }
+            spaceX = row.left + sp.left + sp.width / 2f
+            spaceY = row.top + sp.top + sp.height / 2f
+            val now = SystemClock.uptimeMillis()
+            downTime = now
+            val ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, spaceX, spaceY, 0)
+            keyboard.dispatchTouchEvent(ev); ev.recycle()
+        }
+        SystemClock.sleep(320L)
+        var activeWhileHeld = false
+        instrumentation.runOnMainSync {
+            activeWhileHeld = keyboard.isTrackpadActive
+            val now = SystemClock.uptimeMillis()
+            val ev1 = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_MOVE, spaceX + 120f, spaceY - 80f, 0)
+            keyboard.dispatchTouchEvent(ev1); ev1.recycle()
+            val ev2 = MotionEvent.obtain(downTime, now + 16, MotionEvent.ACTION_UP, spaceX + 120f, spaceY - 80f, 0)
+            keyboard.dispatchTouchEvent(ev2); ev2.recycle()
+        }
+        assertTrue("Trackpad should activate on held Space", activeWhileHeld)
+        assertTrue("Dragging in trackpad should emit cursor moves", moves.isNotEmpty() && moves.all { it > 0 })
+        assertTrue("Held Space trackpad must not insert space", outputs.isEmpty())
+        SystemClock.sleep(240L)
+        var activeAfterRelease = true
+        var allVisible = false
+        instrumentation.runOnMainSync {
+            activeAfterRelease = keyboard.isTrackpadActive
+            allVisible = (0 until keyboard.childCount).all { keyboard.getChildAt(it).alpha > 0.95f }
+        }
+        assertFalse("Trackpad should exit on release", activeAfterRelease)
+        assertTrue("All keyboard rows should restore alpha=1 after trackpad exit", allVisible)
+    }
+    @Test fun testTopRowLongPressSymbolsWithAndWithoutNumberRow() {
+        val policy = EditorPolicy.from(android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        })
+        // 1. With number row enabled: top row is 1..0 with ! @ # $ % ^ & * ( ) hints & variants.
+        val rowsWithNum = KeyboardLayout.rows(KeyboardMode.ABC, policy, ShiftState.LOWER, true, numberRow = true)
+        assertEquals(listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")"), rowsWithNum[0].keys.map { it.hint })
+        instrumentation.runOnMainSync {
+            outputs.clear()
+            keyboard.render(rowsWithNum, ShiftState.LOWER, false)
+        }
+        instrumentation.waitForIdleSync()
+        fun holdAndSlide(label: String, slidePx: Float = 0f) {
+            var kx = 0f; var ky = 0f
+            instrumentation.runOnMainSync {
+                val row = (0 until keyboard.childCount).map { keyboard.getChildAt(it) }.filterIsInstance<LinearLayout>()
+                    .first { r -> (0 until r.childCount).any { (r.getChildAt(it) as? android.widget.TextView)?.text.toString() == label } }
+                val btn = (0 until row.childCount).map { row.getChildAt(it) }
+                    .first { (it as? android.widget.TextView)?.text.toString() == label }
+                kx = row.left + btn.left + btn.width / 2f
+                ky = row.top + btn.top + btn.height / 2f
+                val now = SystemClock.uptimeMillis()
+                downTime = now
+                val ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, kx, ky, 0)
+                keyboard.dispatchTouchEvent(ev); ev.recycle()
+            }
+            SystemClock.sleep(360L)
+            instrumentation.runOnMainSync {
+                val now = SystemClock.uptimeMillis()
+                if (slidePx != 0f) {
+                    val mv = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_MOVE, kx + slidePx, ky, 0)
+                    keyboard.dispatchTouchEvent(mv); mv.recycle()
+                }
+                val up = MotionEvent.obtain(downTime, now + 10, MotionEvent.ACTION_UP, kx + slidePx, ky, 0)
+                keyboard.dispatchTouchEvent(up); up.recycle()
+            }
+        }
+        holdAndSlide("2")
+        holdAndSlide("3")
+        assertEquals(listOf("@", "#"), outputs)
+
+        // 2. Without number row: top row is q..p with 1..0 hints and @/# symbol variants.
+        val rowsNoNum = KeyboardLayout.rows(KeyboardMode.ABC, policy, ShiftState.LOWER, true, numberRow = false)
+        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), rowsNoNum[0].keys.map { it.hint })
+        instrumentation.runOnMainSync {
+            outputs.clear()
+            keyboard.render(rowsNoNum, ShiftState.LOWER, false)
+        }
+        instrumentation.waitForIdleSync()
+        val slideStep = 40f * activity.resources.displayMetrics.density
+        holdAndSlide("w")
+        holdAndSlide("w", slideStep)
+        holdAndSlide("e", slideStep)
+        assertEquals(listOf("2", "@", "#"), outputs)
+    }
+    @Test fun testCommaLongPressInsertsPeriodEvenInSensitiveSearchField() {
+        val policy = EditorPolicy.from(android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        })
+        val rows = KeyboardLayout.rows(KeyboardMode.ABC, policy, ShiftState.LOWER, true, numberRow = false)
+        val commaSpec = rows.last().keys.single { it.value == "," }
+        assertEquals(".", commaSpec.hint)
+        assertEquals(".", commaSpec.variants.first())
+
+        fun holdComma(sensitiveField: Boolean, slidePx: Float = 0f) {
+            instrumentation.runOnMainSync {
+                outputs.clear()
+                keyboard.render(rows, ShiftState.LOWER, sensitiveField)
+            }
+            instrumentation.waitForIdleSync()
+            var cx = 0f; var cy = 0f
+            instrumentation.runOnMainSync {
+                val row = (0 until keyboard.childCount).map { keyboard.getChildAt(it) }.filterIsInstance<LinearLayout>()
+                    .first { r -> (0 until r.childCount).any { (r.getChildAt(it) as? android.widget.TextView)?.text.toString() == "," } }
+                val btn = (0 until row.childCount).map { row.getChildAt(it) }
+                    .first { (it as? android.widget.TextView)?.text.toString() == "," }
+                cx = row.left + btn.left + btn.width / 2f
+                cy = row.top + btn.top + btn.height / 2f
+                val now = SystemClock.uptimeMillis()
+                downTime = now
+                val ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, cx, cy, 0)
+                keyboard.dispatchTouchEvent(ev); ev.recycle()
+            }
+            SystemClock.sleep(360L)
+            instrumentation.runOnMainSync {
+                val now = SystemClock.uptimeMillis()
+                if (slidePx != 0f) {
+                    val mv = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_MOVE, cx + slidePx, cy, 0)
+                    keyboard.dispatchTouchEvent(mv); mv.recycle()
+                }
+                val up = MotionEvent.obtain(downTime, now + 10, MotionEvent.ACTION_UP, cx + slidePx, cy, 0)
+                keyboard.dispatchTouchEvent(up); up.recycle()
+            }
+        }
+        // Normal field: hold ',' -> '.', hold ',' + slide left -> '?'
+        holdComma(sensitiveField = false)
+        assertEquals(listOf("."), outputs)
+        val leftSlide = -40f * activity.resources.displayMetrics.density
+        holdComma(sensitiveField = false, slidePx = leftSlide)
+        assertEquals(listOf("?"), outputs)
+
+        // Sensitive search field: hold ',' -> '.' still works!
+        holdComma(sensitiveField = true)
+        assertEquals(listOf("."), outputs)
+    }
     @After fun tearDown() {
         instrumentation.runOnMainSync { keyboard.stop(); activity.finish() }
     }

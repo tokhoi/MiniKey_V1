@@ -139,5 +139,83 @@ class EditorSmokeTest {
         assertFalse(keys.any { it.value == "EMOJI" })
         val normal = EditorPolicy.from(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT })
         assertEquals(4, KeyboardLayout.rows(KeyboardMode.ABC, normal, ShiftState.LOWER, true).size)
+        val withNumbers = KeyboardLayout.rows(KeyboardMode.ABC, normal, ShiftState.LOWER, true, numberRow = true)
+        assertEquals(5, withNumbers.size)
+        assertEquals(listOf("1","2","3","4","5","6","7","8","9","0"), withNumbers[0].keys.map { it.value })
+    }
+    @Test fun testSearchInputsSupportVietnameseAccents() {
+        // 1. Search bar with IME_FLAG_NO_PERSONALIZED_LEARNING keeps privacy (sensitive=true) yet allows Telex.
+        fieldTest(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) { field, editor ->
+            assertTrue(editor.policy.sensitive)
+            assertFalse(editor.policy.direct)
+            assertFalse(editor.learningAllowed)
+            "tieengs vieetj".forEach { if (it == ' ') editor.space(1000, false) else editor.letter(it, true) }
+            editor.finish()
+            assertEquals("tiếng việt", field.text.toString())
+        }
+        // 2. Search bar that strips composing spans on every keystroke (candidatesStart = -1).
+        fieldTest(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH) { field, editor ->
+            for (ch in "ddwocjw") {
+                editor.letter(ch, true)
+                // Simulate search view finishing/clearing composing span after each key.
+                android.view.inputmethod.BaseInputConnection.removeComposingSpans(field.text)
+                editor.selection(field.selectionStart, field.selectionEnd, -1, -1)
+            }
+            editor.finish()
+            assertEquals("được", field.text.toString())
+        }
+        // 3. Custom search input whose InputConnection rejects setComposingText (returns false).
+        instrumentation.runOnMainSync {
+            val field = EditText(instrumentation.targetContext).apply {
+                inputType = InputType.TYPE_CLASS_TEXT
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+                setText(""); setSelection(0)
+            }
+            val info = EditorInfo()
+            val baseIc = field.onCreateInputConnection(info)
+            val noComposingIc = object : android.view.inputmethod.InputConnectionWrapper(baseIc, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = false
+                override fun setComposingRegion(start: Int, end: Int): Boolean = false
+            }
+            info.initialSelStart = 0; info.initialSelEnd = 0
+            val editor = EditorAdapter { noComposingIc }
+            editor.start(info)
+            "vieetj nam".forEach { if (it == ' ') editor.space(1000, false) else editor.letter(it, true) }
+            editor.finish()
+            assertEquals("việt nam", field.text.toString())
+        }
+    }
+    @Test fun testCursorMoveStaysInsideFieldAndNeverEscapesToSendButton() {
+        instrumentation.runOnMainSync {
+            val ctx = instrumentation.targetContext
+            val container = android.widget.LinearLayout(ctx).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+            val field = EditText(ctx).apply {
+                inputType = InputType.TYPE_CLASS_TEXT
+                setText("xin chào")
+                setSelection(text.length)
+            }
+            val sendBtn = android.widget.Button(ctx).apply { text = "Gửi"; isFocusable = true; isFocusableInTouchMode = true }
+            container.addView(field)
+            container.addView(sendBtn)
+            field.requestFocus()
+            val info = EditorInfo()
+            val ic = field.onCreateInputConnection(info)
+            info.initialSelStart = field.length(); info.initialSelEnd = field.length()
+            val editor = EditorAdapter { ic }
+            editor.start(info)
+
+            // Pushing right past the end must stay clamped at text.length and never move focus to Send button.
+            repeat(8) { editor.move(1) }
+            assertEquals(field.length(), field.selectionStart)
+            assertEquals(field.length(), field.selectionEnd)
+            assertFalse(sendBtn.isFocused)
+
+            // Stepping left moves cleanly character by character and clamps at 0.
+            editor.move(-1)
+            assertEquals(field.length() - 1, field.selectionStart)
+            repeat(20) { editor.move(-1) }
+            assertEquals(0, field.selectionStart)
+            assertFalse(sendBtn.isFocused)
+        }
     }
 }

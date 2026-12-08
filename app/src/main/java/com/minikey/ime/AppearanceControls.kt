@@ -54,7 +54,20 @@ class AppearanceControls(context: Context, changed: () -> Unit) : LinearLayout(c
                 prefs.edit().putString("glass_edge", edge).apply(); changed()
             }
         })
-        heading("Kích thước")
+        heading("Bố cục & Kích thước")
+        addView(Switch(context).apply {
+            text = "Hiển thị hàng phím số (1–0)"
+            textSize = 15f
+            setTextColor(ink)
+            isFocusable = false
+            minHeight = dp(48)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            isChecked = prefs.getBoolean("number_row", false)
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean("number_row", on).apply()
+                changed()
+            }
+        }, LayoutParams(-1, -2))
         fun slider(label: String, key: String, min: Int, max: Int, default: Int, suffix: String = "dp") {
             val value = title("$label: ${prefs.getInt(key, default)} $suffix")
             addView(SeekBar(context).apply {
